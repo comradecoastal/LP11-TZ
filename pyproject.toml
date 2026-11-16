@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fiber-modes"
+version = "0.1.0"
+description = "Weakly guided LP mode analysis for arbitrary axially symmetric optical fibers"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=2.0",
+  "scipy>=1.13",
+  "matplotlib>=3.9",
+  "numba>=0.60",
+]
+
+[project.scripts]
+fiber-modes = "fiber_modes.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["fiber_modes*"]

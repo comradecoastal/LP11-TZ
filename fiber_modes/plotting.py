@@ -1,0 +1,116 @@
+"""Matplotlib visualization for LP modes."""
+
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+from pathlib import Path
+
+import matplotlib
+
+# The managed local environment may not provide a writable Matplotlib config
+# directory. Choose a per-process temporary cache before pyplot is imported.
+os.environ.setdefault("MPLCONFIGDIR", tempfile.mkdtemp(prefix="fiber-modes-mpl-"))
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+from .models import LPMode, RadialProfile
+
+
+def plot_radial_profile(profile: RadialProfile, mode: LPMode, ax=None):
+    """Plot normalized radial field and the RIP on the same radius scale."""
+    if ax is None:
+        _, ax = plt.subplots(figsize=(7, 4))
+    radius = mode.radial_radius
+    ax.plot(radius * 1e6, mode.radial_field, label=f"{mode.label} field")
+    ax.set_xlabel("radius (µm)")
+    ax.set_ylabel("normalized field")
+    ax.set_title(f"{mode.label} at λ={mode.wavelength * 1e9:.3g} nm")
+    ax.grid(alpha=0.25)
+    twin = ax.twinx()
+    rip_r = np.linspace(profile.radius[0], profile.max_radius, 500)
+    twin.plot(rip_r * 1e6, profile.evaluate(rip_r), color="tab:orange", alpha=0.65, label="n(r)")
+    twin.set_ylabel("refractive index")
+    lines = ax.get_lines() + twin.get_lines()
+    ax.legend(lines, [line.get_label() for line in lines], loc="best")
+    return ax
+
+
+def plot_mode(
+    mode: LPMode,
+    output: str | Path | None = None,
+    *,
+    angular_orientation: str = "cos",
+    grid_points: int = 241,
+):
+    """Plot transverse field, intensity, and phase for one LP family."""
+    if angular_orientation not in ("cos", "sin"):
+        raise ValueError("angular_orientation must be 'cos' or 'sin'")
+    coordinates = np.linspace(-mode.radial_radius[-1], mode.radial_radius[-1], grid_points)
+    x, y = np.meshgrid(coordinates, coordinates)
+    rr = np.hypot(x, y)
+    aa = np.arctan2(y, x)
+    radial = np.interp(rr, mode.radial_radius, mode.radial_field, right=0.0)
+    angular = (
+        np.cos(mode.angular_order * aa)
+        if angular_orientation == "cos"
+        else np.sin(mode.angular_order * aa)
+    )
+    complex_field = radial * angular
+    intensity = radial**2 * angular**2
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), constrained_layout=True)
+    pcm0 = axes[0].pcolormesh(
+        x * 1e6, y * 1e6, complex_field, shading="auto", cmap="RdBu_r"
+    )
+    fig.colorbar(pcm0, ax=axes[0], shrink=0.8)
+    axes[0].set_title("field Re(E)")
+    pcm1 = axes[1].pcolormesh(x * 1e6, y * 1e6, intensity, shading="auto")
+    fig.colorbar(pcm1, ax=axes[1], shrink=0.8)
+    axes[1].set_title("normalized intensity")
+    phase = np.angle(complex_field)
+    pcm2 = axes[2].pcolormesh(x * 1e6, y * 1e6, phase, shading="auto", cmap="twilight")
+    fig.colorbar(pcm2, ax=axes[2], shrink=0.8)
+    axes[2].set_title("phase")
+    for ax in axes:
+        ax.set_aspect("equal")
+        ax.set_xlabel("x (µm)")
+        ax.set_ylabel("y (µm)")
+    fig.suptitle(f"{mode.label}, n_eff={mode.effective_index:.8f}")
+    if output is not None:
+        fig.savefig(output, dpi=160)
+        plt.close(fig)
+    return fig
+
+
+def plot_dispersion(analysis, output: str | Path | None = None):
+    """Plot effective index versus wavelength for every mode label."""
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    def label_key(label: str):
+        match = re.fullmatch(r"LP(\d+)(\d+)", label)
+        if match is None:
+            return (float("inf"), float("inf"))
+        return int(match.group(1)), int(match.group(2))
+
+    labels = sorted({mode.label for mode in analysis.modes}, key=label_key)
+    for label in labels:
+        points = [
+            (mode.wavelength, mode.effective_index)
+            for mode in analysis.modes
+            if mode.label == label
+        ]
+        if points:
+            points.sort()
+            x, y = zip(*points)
+            ax.plot(np.asarray(x) * 1e9, y, marker="o", label=label)
+    ax.set_xlabel("wavelength (nm)")
+    ax.set_ylabel("effective index")
+    ax.grid(alpha=0.25)
+    if labels:
+        ax.legend()
+    ax.set_title("LP mode dispersion")
+    if output is not None:
+        fig.savefig(output, dpi=160)
+        plt.close(fig)
+    return fig

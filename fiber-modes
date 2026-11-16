@@ -1,0 +1,4 @@
+#!/home/coastal/Projects/Test1116/.venv/bin/python
+from fiber_modes.cli import main
+
+raise SystemExit(main())
