@@ -12,6 +12,7 @@ A Python tool for weakly guided LP mode analysis of axially symmetric optical fi
 - Numba-accelerated radial propagation and SciPy root refinement.
 - Mode summary CSV, radial field CSV, radial plots, transverse field/intensity/phase plots, and dispersion plots.
 - Importable Python API and a `fiber-modes` command-line interface.
+- Transition-width profile generation and LP11 radial RMS metric.
 
 ## Assumptions
 
@@ -60,6 +61,36 @@ fiber-modes analyze examples/step_index.csv --radius-unit um \
 
 Use `--json` for machine-readable results. A profile can be interpreted as a staircase with `--interpolation piecewise_constant`.
 
+Solver grid controls are available in both the Python API and CLI:
+
+```bash
+fiber-modes analyze examples/step_index.csv --radius-unit um \
+  --wavelength 1.064e-6 --max-radius 300 \
+  --samples-per-feature 64 --min-samples 512 --max-samples 16384 \
+  --field-points 2000 --output /tmp/fiber-check
+```
+
+For the transition-width sweep, the command generates profiles and then
+reports the complete mode set, LP11 metric, and numerical failures:
+
+```bash
+fiber-modes lp11-sweep \
+  --wavelength 1064 --wavelength-unit nm \
+  --core-index 1.450 --cladding-index 1.444 \
+  --core-radius-um 4.1 --profile-end-um 10 \
+  --max-radius-um 300 --rip-nodes 4 \
+  --field-points 2000 --scan-points 240 \
+  --output /tmp/lp11-sweep
+```
+
+The outputs are `profiles.csv`, `modes.csv`, `metrics.csv`, `failures.csv`,
+the generated profile/field CSVs, and three plots. A profile without LP11
+or without a completed mode search is reported in `failures.csv`; no metric is
+invented for it.
+
+For an LP11 radial field, the first interior extremum is the annular maximum.
+The saved profile should be inspected when the maximum lies near a grid edge.
+
 ## CSV format
 
 The input is a two-column CSV with radius first and refractive index second:
@@ -96,6 +127,64 @@ for mode in analysis.modes:
 
 Use `load_profile(path, radius_unit="um")` for file input. Use `plot_mode(mode)` and `plot_radial_profile(profile, mode)` to create individual figures.
 
+The sweep helpers are also importable:
+
+```python
+from fiber_modes import (
+    FiberParameters,
+    SolverOptions,
+    analyze,
+    build_width_sweep,
+    measure_lp11,
+)
+
+profiles = build_width_sweep(
+    [0.0, 0.05, 0.40],
+    core_radius=4.1e-6,
+    core_index=1.450,
+    cladding_index=1.444,
+    profile_end_radius=10e-6,
+)
+for width, profile in profiles:
+    result = analyze(
+        profile,
+        FiberParameters((1064e-9,), 300e-6),
+        options=SolverOptions(field_points=2000),
+    )
+    if result.modes:
+        print(width, result.search_complete, measure_lp11(result, 4.1e-6))
+```
+
+Numeric grid parameters such as `--field-points`, `--samples-per-feature`, and
+`--max-samples` control the solver and the saved field. RIP node count is a
+separate profile-resolution control. The comparison script accepts explicit
+radius and grid settings. Use `--radius-grid` to cross the requested field,
+sampling, and RIP-node settings; use `--rip-grid` for the RIP-node comparison:
+
+```bash
+PYTHONPATH=. .venv/bin/python scripts/analyze_lp11_sweep.py \
+  --widths 0,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4 \
+  --max-radius-um 300,500 \
+  --field-points 2000,20000 \
+  --samples-per-feature 64,128 \
+  --max-samples 512,1024 \
+  --output runs/main
+```
+
+The script evaluates the 300 and 500 um radii at the base field/grid settings
+and records both values. Add `--radius-grid` for the full field/sampling cross
+product, or `--rip-grid` for the RIP-node comparison with fixed field and
+sampling settings. `--radius-grid --rip-grid` enables the full cross product.
+Each row records its relative ρ change against the first successful value for
+the same width and radius. The script does not declare a scientific result
+automatically; its `report.md` is a diagnostic table for the experiment report.
+
+`normalized_rms_radius` computes
+`sqrt(integral(r^3 |field|^2 dr) / integral(r |field|^2 dr)) / Rc`.
+`measure_lp11` additionally records the complete mode labels and whether the
+guided set is exactly `LP01` and `LP11`. It also records the radial interval
+between the 5% and 95% enclosed-intensity points and the peak radius.
+
 ## Validation
 
 Run the local regression suite without installing additional test dependencies:
@@ -104,4 +193,7 @@ Run the local regression suite without installing additional test dependencies:
 python -m unittest discover -s tests -v
 ```
 
-The tests cover step-index analytic cutoffs, automatic mode-family termination, irregular RIP inputs, graded-profile convergence, wavelength sweeps, plotting, and CSV parsing.
+The tests cover step-index analytic cutoffs, automatic mode-family termination,
+irregular RIP inputs, graded-profile convergence, transition generation,
+the radial RMS formula, wavelength sweeps, plotting, CSV parsing, and profile
+round trips.

@@ -8,3 +8,6 @@ htmlcov/
 build/
 dist/
 fiber_modes_output/
+koi-structure/
+.koi-sync-worktree/
+.koi-sync-bootstrap/

@@ -114,3 +114,71 @@ def plot_dispersion(analysis, output: str | Path | None = None):
         fig.savefig(output, dpi=160)
         plt.close(fig)
     return fig
+
+
+def plot_lp11_sweep(points, output_directory: str | Path) -> list[Path]:
+    """Save LP11 width dependence, overlaid fields, and RIP/field panels."""
+    from pathlib import Path
+
+    target = Path(output_directory)
+    target.mkdir(parents=True, exist_ok=True)
+    usable = [point for point in points if point.metrics is not None]
+    widths = [point.width_over_core for point in usable]
+    rho = [point.metrics.rho for point in usable]
+
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    ax.plot(widths, rho, marker="o")
+    ax.set_xlabel("transition width / core radius")
+    ax.set_ylabel("normalized intensity RMS radius, rho")
+    ax.grid(alpha=0.25)
+    dependence_path = target / "rho_vs_width.png"
+    fig.savefig(dependence_path, dpi=160)
+    plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    for point in usable:
+        mode = next(item for item in point.analysis.modes if item.label == "LP11")
+        ax.plot(
+            mode.radial_radius * 1e6,
+            mode.radial_field,
+            label=f"w/Rc={point.width_over_core:g}",
+        )
+    ax.set_xlabel("radius (µm)")
+    ax.set_ylabel("normalized LP11 field")
+    ax.grid(alpha=0.25)
+    ax.legend(fontsize="small", ncol=2)
+    overlay_path = target / "lp11_fields.png"
+    fig.savefig(overlay_path, dpi=160)
+    plt.close(fig)
+
+    count = len(points)
+    columns = 3
+    rows = max(1, (count + columns - 1) // columns)
+    fig, axes = plt.subplots(rows, columns, figsize=(12, 3.1 * rows), squeeze=False)
+    for ax, point in zip(axes.flat, points):
+        radius_um = point.profile.radius * 1e6
+        ax.plot(radius_um, point.profile.index, color="tab:orange", label="RIP")
+        ax.set_xlabel("radius (µm)")
+        ax.set_ylabel("refractive index", color="tab:orange")
+        mode = (
+            next((item for item in point.analysis.modes if item.label == "LP11"), None)
+            if point.metrics is not None
+            else None
+        )
+        if mode is not None:
+            field_ax = ax.twinx()
+            field_ax.plot(
+                mode.radial_radius * 1e6,
+                mode.radial_field,
+                color="tab:blue",
+            )
+            field_ax.set_ylabel("normalized LP11 field", color="tab:blue")
+        ax.set_title(f"w/Rc={point.width_over_core:g}")
+        ax.grid(alpha=0.2)
+    for ax in axes.flat[count:]:
+        ax.set_visible(False)
+    panels_path = target / "rip_and_lp11.png"
+    fig.tight_layout()
+    fig.savefig(panels_path, dpi=160)
+    plt.close(fig)
+    return [dependence_path, overlay_path, panels_path]

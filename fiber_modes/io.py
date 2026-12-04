@@ -114,6 +114,19 @@ def write_summary(path: str | os.PathLike[str], analysis: ModeAnalysis) -> None:
             ]
         )
     _atomic_write_csv(path, fields, rows)
+    _atomic_write_csv(
+        Path(path).with_name("mode_status.csv"),
+        ["status", "mode_complete", "warnings"],
+        [
+            [
+                "complete"
+                if analysis.search_complete and analysis.modes
+                else "incomplete",
+                analysis.search_complete,
+                " | ".join(analysis.warnings),
+            ]
+        ],
+    )
 
 
 def write_radial_fields(directory: str | os.PathLike[str], analysis: ModeAnalysis) -> list[Path]:
@@ -127,6 +140,18 @@ def write_radial_fields(directory: str | os.PathLike[str], analysis: ModeAnalysi
         _atomic_write_csv(path, ["radius_m", "field"], rows)
         paths.append(path)
     return paths
+
+
+def write_profile(
+    path: str | os.PathLike[str],
+    profile: RadialProfile,
+    *,
+    radius_unit: str = "m",
+) -> None:
+    """Write a two-column ``r,n`` profile in the requested radius unit."""
+    scale = radius_unit_scale(radius_unit)
+    rows = zip(profile.radius / scale, profile.index)
+    _atomic_write_csv(path, ["r", "n"], rows)
 
 
 def _atomic_write_csv(path: str | os.PathLike[str], fields: list[str], rows) -> None:
