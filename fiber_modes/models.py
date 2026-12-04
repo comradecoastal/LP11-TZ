@@ -193,10 +193,25 @@ class ModeAnalysis:
     results: list[WavelengthAnalysis]
     search_complete: bool
     warnings: list[str] = field(default_factory=list)
+    options: SolverOptions | None = field(default=None, repr=False)
 
     @property
     def modes(self) -> list[LPMode]:
         return [mode for result in self.results for mode in result.modes]
+
+    @property
+    def integration_grid_points(self) -> int:
+        """Number of radius samples used by the solver for this profile."""
+        options = getattr(self, "options", None) or SolverOptions()
+        edge = self.profile.max_radius
+        count = int(
+            np.clip(
+                options.samples_per_feature * max(self.profile.radius.size, 16),
+                options.min_samples,
+                options.max_samples,
+            )
+        )
+        return int(np.unique(np.concatenate((np.geomspace(edge * 1e-7, edge, count), self.profile.radius))).size)
 
 
 def count_radial_zeros(radius: np.ndarray, field: np.ndarray, angular_order: int = 0) -> int:

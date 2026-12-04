@@ -127,10 +127,52 @@ def plot_lp11_sweep(points, output_directory: str | Path) -> list[Path]:
     rho = [point.metrics.rho for point in usable]
 
     fig, ax = plt.subplots(figsize=(7, 4.5))
-    ax.plot(widths, rho, marker="o")
+    main = [
+        point
+        for point in usable
+        if point.width_over_core in {0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4}
+    ]
+    supplemental = [point for point in usable if point.width_over_core in {0.075, 0.125, 0.325}]
+    other = [point for point in usable if point not in main and point not in supplemental]
+    if other:
+        ax.plot(
+            [point.width_over_core for point in other],
+            [point.metrics.rho for point in other],
+            color="0.5",
+            marker=".",
+            label="other",
+        )
+    if main:
+        ax.plot(
+            [point.width_over_core for point in main],
+            [point.metrics.rho for point in main],
+            color="tab:blue",
+            marker="o",
+            label="main",
+        )
+    if supplemental:
+        ax.scatter(
+            [point.width_over_core for point in supplemental],
+            [point.metrics.rho for point in supplemental],
+            color="tab:orange",
+            marker="s",
+            label="supplemental",
+        )
+    control = [point for point in usable if point.width_over_core == 0.0]
+    if control:
+        ax.scatter(
+            [point.width_over_core for point in control],
+            [point.metrics.rho for point in control],
+            color="black",
+            marker="D",
+            zorder=4,
+            label="step control",
+        )
     ax.set_xlabel("transition width / core radius")
     ax.set_ylabel("normalized intensity RMS radius, rho")
     ax.grid(alpha=0.25)
+    if usable:
+        ax.legend()
     dependence_path = target / "rho_vs_width.png"
     fig.savefig(dependence_path, dpi=160)
     plt.close(fig)

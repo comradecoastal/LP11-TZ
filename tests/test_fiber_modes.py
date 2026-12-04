@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import csv
 import math
+import importlib.util
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,9 +27,17 @@ from fiber_modes import (
     plot_mode,
     plot_radial_profile,
     solve_lp_modes,
+    read_profile_metadata,
     write_profile,
 )
 
+
+SWEEP_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "analyze_lp11_sweep.py"
+SPEC = importlib.util.spec_from_file_location("analyze_lp11_sweep", SWEEP_SCRIPT)
+SWEEP = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+sys.modules[SPEC.name] = SWEEP
+SPEC.loader.exec_module(SWEEP)
 
 def step_profile(v_number: float, wavelength: float = 1.55e-6, radius: float = 4.1e-6):
     k0 = 2 * np.pi / wavelength
@@ -171,9 +181,72 @@ class LP11MetricTests(unittest.TestCase):
         field = np.array([0.0, 1.0, 0.0, 0.0])
         self.assertGreater(normalized_rms_radius(radius, field, 2e-6)[0], 0)
 
-    def test_profile_round_trip(self):
+
+    def test_integration_grid_sensitivity_uses_actual_lengths(self):
         profile = graded_profile(
-            0.10,
+            0.05,
+            core_radius=4.1e-6,
+            core_index=1.450,
+            cladding_index=1.444,
+            transition_nodes=4,
+            profile_end_radius=10e-6,
+        )
+        coarse = analyze(
+            profile,
+            FiberParameters((1064e-9,), 300e-6),
+            options=SolverOptions(
+                samples_per_feature=64,
+                min_samples=512,
+                max_samples=1024,
+                scan_points=240,
+                field_points=500,
+            ),
+        )
+        fine = analyze(
+            profile,
+            FiberParameters((1064e-9,), 300e-6),
+            options=SolverOptions(
+                samples_per_feature=128,
+                min_samples=512,
+                max_samples=2048,
+                scan_points=240,
+                field_points=500,
+            ),
+        )
+        self.assertNotEqual(
+            coarse.integration_grid_points, fine.integration_grid_points
+        )
+        self.assertEqual(
+            [mode.label for mode in coarse.modes],
+            [mode.label for mode in fine.modes],
+        )
+
+    def test_profile_round_trip_preserves_step_interpolation(self):
+        profile = graded_profile(
+            0.0,
+            core_radius=4.1e-6,
+            core_index=1.450,
+            cladding_index=1.444,
+            profile_end_radius=10e-6,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profile.csv"
+            write_profile(
+                path,
+                profile,
+                radius_unit="um",
+                metadata={"width_over_core": 0.0},
+            )
+            loaded = load_profile(path, radius_unit="um")
+            metadata = read_profile_metadata(path)
+        self.assertEqual(loaded.interpolation, "piecewise_constant")
+        self.assertEqual(metadata["width_over_core"], "0.0")
+        np.testing.assert_allclose(loaded.radius, profile.radius)
+        np.testing.assert_allclose(loaded.index, profile.index)
+
+    def test_loaded_step_profile_keeps_two_mode_result(self):
+        profile = graded_profile(
+            0.0,
             core_radius=4.1e-6,
             core_index=1.450,
             cladding_index=1.444,
@@ -183,8 +256,54 @@ class LP11MetricTests(unittest.TestCase):
             path = Path(directory) / "profile.csv"
             write_profile(path, profile, radius_unit="um")
             loaded = load_profile(path, radius_unit="um")
-        np.testing.assert_allclose(loaded.radius, profile.radius)
-        np.testing.assert_allclose(loaded.index, profile.index)
+        result = analyze(
+            loaded,
+            FiberParameters((1064e-9,), 300e-6),
+            options=SolverOptions(scan_points=500, field_points=300),
+        )
+        self.assertEqual({mode.label for mode in result.modes}, {"LP01", "LP11"})
+
+
+class GradedProfileSolverTests(unittest.TestCase):
+    def test_graded_transition_keeps_lp01_and_lp11(self):
+        for width in (0.05, 0.1, 0.2, 0.3, 0.4):
+            with self.subTest(width=width):
+                profile = graded_profile(
+                    width,
+                    core_radius=4.1e-6,
+                    core_index=1.450,
+                    cladding_index=1.444,
+                    transition_nodes=4,
+                    profile_end_radius=10e-6,
+                )
+                result = analyze(
+                    profile,
+                    FiberParameters((1064e-9,), 300e-6),
+                    options=SolverOptions(scan_points=240, field_points=500),
+                )
+                self.assertEqual(
+                    {mode.label for mode in result.modes}, {"LP01", "LP11"}
+                )
+                self.assertTrue(result.search_complete)
+                self.assertEqual(result.warnings, [])
+
+    def test_wide_graded_profile_reveals_higher_modes(self):
+        profile = graded_profile(
+            0.2,
+            core_radius=4.1e-6,
+            core_index=1.460,
+            cladding_index=1.444,
+            transition_nodes=4,
+            profile_end_radius=10e-6,
+        )
+        result = analyze(
+            profile,
+            FiberParameters((1064e-9,), 300e-6),
+            options=SolverOptions(scan_points=240, field_points=500),
+        )
+        labels = {mode.label for mode in result.modes}
+        self.assertIn("LP21", labels)
+        self.assertNotEqual(labels, {"LP01", "LP11"})
 
 
 class AnalyticSolverTests(unittest.TestCase):
@@ -269,30 +388,245 @@ class AnalyticSolverTests(unittest.TestCase):
         self.assertEqual(result.modes, [])
         self.assertTrue(any("confinement" in warning for warning in result.warnings))
 
+    def test_profile_below_cutoff_is_not_reported_complete(self):
+        profile = step_profile(0.5)
+        parameters = FiberParameters(
+            (1.55e-6,), 400e-6, max_angular_order=2
+        )
+        result = analyze(
+            profile,
+            parameters,
+            options=SolverOptions(scan_points=12, field_points=200),
+        )
+        self.assertEqual(result.modes, [])
+        self.assertFalse(result.search_complete)
+        self.assertTrue(result.warnings)
+
+
+class SweepComparisonTests(unittest.TestCase):
+    @staticmethod
+    def args(**overrides):
+        values = {
+            "max_radius_um": [300.0, 500.0],
+            "field_points": [2000, 20000],
+            "samples_per_feature": [64, 128],
+            "max_samples": [2048, 4096],
+            "rip_nodes": [4, 65],
+            "base_field_points": 2000,
+            "base_samples_per_feature": 64,
+            "base_max_samples": 2048,
+            "base_rip_nodes": 4,
+            "min_samples": 512,
+            "radius_grid": False,
+            "radius_compare": False,
+            "field_grid": False,
+            "integration_grid": False,
+            "rip_grid": False,
+            "allow_non_300_base_radius": False,
+        }
+        values.update(overrides)
+        return type("Args", (), values)()
+
+    def test_radius_comparison_changes_only_radius(self):
+        configs = SWEEP._configs(self.args(radius_compare=True))
+        self.assertEqual([config.radius_um for config in configs], [300.0, 500.0])
+        base, candidate = configs
+        self.assertEqual(base.field_points, candidate.field_points)
+        self.assertEqual(base.samples_per_feature, candidate.samples_per_feature)
+        self.assertEqual(base.max_samples, candidate.max_samples)
+        self.assertEqual(base.rip_nodes, candidate.rip_nodes)
+
+    def test_field_and_integration_grids_are_independent(self):
+        fields = SWEEP._configs(self.args(field_grid=True))
+        self.assertEqual([config.field_points for config in fields], [2000, 20000])
+        self.assertTrue(all(config.radius_um == 300.0 for config in fields))
+        self.assertTrue(all(config.max_samples == 2048 for config in fields))
+
+        integrations = SWEEP._configs(self.args(integration_grid=True))
+        self.assertEqual(
+            [
+                (config.samples_per_feature, config.max_samples)
+                for config in integrations
+            ],
+            [(64, 2048), (128, 4096)],
+        )
+        self.assertTrue(all(config.field_points == 2000 for config in integrations))
+
+    def test_multiple_requested_checks_keep_distinct_kinds(self):
+        args = self.args(radius_compare=True, field_grid=True)
+        base = SWEEP.RunConfig(300.0, 2000, 64, 512, 2048, 4)
+        radius = SWEEP.RunConfig(500.0, 2000, 64, 512, 2048, 4)
+        field = SWEEP.RunConfig(300.0, 20000, 64, 512, 2048, 4)
+
+        def record(config):
+            return SWEEP.RunRecord(0.05, config, None, None, None, "")
+
+        comparisons = SWEEP._design_comparisons(
+            [record(base), record(radius), record(field)], args
+        )
+        self.assertEqual(
+            {comparison.kind for comparison in comparisons},
+            {"radius_um", "field_points"},
+        )
+
+    def test_integration_grid_keeps_coupled_settings_and_kind(self):
+        base = SWEEP.RunConfig(300.0, 2000, 64, 512, 2048, 4)
+        fine = SWEEP.RunConfig(300.0, 2000, 128, 512, 4096, 4)
+
+        def record(config):
+            return SWEEP.RunRecord(0.05, config, None, None, None, "")
+
+        comparison = SWEEP._comparisons([record(base), record(fine)])[0]
+        self.assertEqual(comparison.kind, "integration_grid")
+
+    def test_radius_pair_is_not_a_self_comparison(self):
+        base = SWEEP.RunConfig(300.0, 2000, 64, 512, 2048, 4)
+        candidate = SWEEP.RunConfig(500.0, 2000, 64, 512, 2048, 4)
+
+        def record(config):
+            return SWEEP.RunRecord(0.05, config, None, None, None, "")
+
+        comparison = SWEEP._comparisons([record(base), record(candidate)])[0]
+        self.assertEqual(comparison.kind, "radius_um")
+        self.assertEqual(comparison.baseline.config.radius_um, 300.0)
+        self.assertEqual(comparison.candidate.config.radius_um, 500.0)
+
+    def test_single_radius_requires_explicit_exploration_switch(self):
+        args = self.args(max_radius_um=[300.0])
+        with self.assertRaises(ValueError):
+            SWEEP._base_config(args)
+        args.allow_non_300_base_radius = True
+        self.assertEqual(SWEEP._base_config(args).radius_um, 300.0)
+
+    def test_field_grid_reuses_same_eigenvalue(self):
+        profile = graded_profile(
+            0.2,
+            core_radius=4.1e-6,
+            core_index=1.450,
+            cladding_index=1.444,
+            transition_nodes=4,
+            profile_end_radius=10e-6,
+        )
+        coarse = SWEEP._run_one(
+            profile,
+            SWEEP.RunConfig(300.0, 200, 16, 128, 512, 4),
+            self.args(
+                wavelength_nm=1064.0,
+                cladding_index=1.444,
+                core_radius_um=4.1,
+                scan_points=80,
+            ),
+        )
+        fine = SWEEP._reuse_field_grid(coarse, SWEEP.RunConfig(300.0, 400, 16, 128, 512, 4), 4.1e-6)
+        self.assertIsNotNone(coarse.metrics)
+        self.assertIsNotNone(fine.metrics)
+        self.assertEqual(
+            coarse.metrics.effective_index, fine.metrics.effective_index
+        )
+        fine_lp11 = next(mode for mode in fine.analysis.modes if mode.label == "LP11")
+        coarse_lp11 = next(mode for mode in coarse.analysis.modes if mode.label == "LP11")
+        self.assertGreater(
+            len(fine_lp11.radial_radius),
+            len(coarse_lp11.radial_radius),
+        )
+
+    def test_nonempty_output_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            (output / "metrics.csv").write_text("old result\n", encoding="utf-8")
+            with self.assertRaises(FileExistsError):
+                SWEEP._validate_existing_output(output)
+
+    def test_parameters_do_not_replace_recorded_working_points(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.args(
+                output=Path(directory),
+                wavelengths_nm=[1000.0, 1064.0],
+                cladding_indices=[1.440],
+                width_over_core=0.2,
+                core_index=1.450,
+                core_radius_um=4.1,
+                profile_end_um=10.0,
+                max_radius_um=300.0,
+                scan_points=24,
+                min_samples=64,
+                max_samples=128,
+                field_points=100,
+                samples_per_feature=16,
+                rip_nodes=4,
+            )
+            SWEEP._two_mode_search(args)
+            with (Path(directory) / "search.csv").open(newline="", encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
+        self.assertEqual(len(rows), 9)
+
+    def test_nine_working_point_candidates_are_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.args(
+                output=Path(directory),
+                wavelengths_nm=[1000.0, 1020.0, 1040.0, 1064.0, 1080.0, 1100.0],
+                cladding_indices=[1.440, 1.442, 1.444, 1.446],
+                width_over_core=0.2,
+                core_index=1.450,
+                core_radius_um=4.1,
+                profile_end_um=10.0,
+                max_radius_um=300.0,
+                scan_points=16,
+                min_samples=64,
+                max_samples=128,
+                field_points=40,
+                samples_per_feature=8,
+                rip_nodes=4,
+            )
+            result = SWEEP._two_mode_search(args)
+            self.assertIn(result, (0, 1))
+            with (Path(directory) / "search.csv").open(newline="", encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
+        self.assertEqual(len(rows), 9)
+        self.assertEqual(len({(row["wavelength_nm"], row["cladding_index"]) for row in rows}), 9)
+
 
 class ArbitraryProfileTests(unittest.TestCase):
     def test_graded_profile_is_grid_stable(self):
-        radius = np.linspace(0, 8e-6, 101)
-        profile = RadialProfile(radius, 1.45 - 0.006 * radius / 8e-6)
-        parameters = FiberParameters(
-            (1.55e-6,), 200e-6, max_angular_order=1
+        profile = graded_profile(
+            0.2,
+            core_radius=4.1e-6,
+            core_index=1.450,
+            cladding_index=1.444,
+            transition_nodes=4,
+            profile_end_radius=10e-6,
         )
-        coarse = solve_lp_modes(
+        parameters = FiberParameters((1064e-9,), 300e-6)
+        coarse = analyze(
             profile,
             parameters,
             options=SolverOptions(
-                min_samples=512, max_samples=512, scan_points=80, field_points=200
+                min_samples=512,
+                max_samples=512,
+                scan_points=240,
+                field_points=200,
             ),
         )
-        fine = solve_lp_modes(
+        fine = analyze(
             profile,
             parameters,
             options=SolverOptions(
-                min_samples=2048, max_samples=2048, scan_points=80, field_points=200
+                min_samples=2048,
+                max_samples=2048,
+                scan_points=240,
+                field_points=200,
             ),
         )
-        self.assertEqual([mode.label for mode in coarse], ["LP01", "LP02"])
-        self.assertLess(abs(coarse[0].effective_index - fine[0].effective_index), 1e-6)
+        self.assertEqual([mode.label for mode in coarse.modes], ["LP01", "LP11"])
+        self.assertEqual(
+            [mode.label for mode in fine.modes],
+            [mode.label for mode in coarse.modes],
+        )
+        self.assertGreater(coarse.integration_grid_points, 0)
+        self.assertNotEqual(
+            coarse.integration_grid_points, fine.integration_grid_points
+        )
+        self.assertLess(abs(coarse.modes[-1].effective_index - fine.modes[-1].effective_index), 1e-6)
 
     def test_irregular_step_and_constant_interpolation(self):
         radius = np.array([0, 1e-6, 2e-6, 3e-6, 5e-6, 8e-6])

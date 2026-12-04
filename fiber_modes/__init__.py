@@ -21,7 +21,7 @@ from .analysis import (
     normalized_rms_radius,
     percentile_width,
 )
-from .io import load_profile, write_profile
+from .io import load_profile, read_profile_metadata, write_profile
 from .models import FiberParameters, LPMode, RadialProfile, SolverOptions
 from .plotting import plot_lp11_sweep, plot_mode, plot_radial_profile
 from .profiles import build_width_sweep, graded_profile
@@ -50,6 +50,7 @@ __all__ = [
     "plot_lp11_sweep",
     "plot_mode",
     "plot_radial_profile",
+    "read_profile_metadata",
     "solve_lp_modes",
     "write_profile",
 ]

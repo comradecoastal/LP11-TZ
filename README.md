@@ -158,8 +158,9 @@ for width, profile in profiles:
 Numeric grid parameters such as `--field-points`, `--samples-per-feature`, and
 `--max-samples` control the solver and the saved field. RIP node count is a
 separate profile-resolution control. The comparison script accepts explicit
-radius and grid settings. Use `--radius-grid` to cross the requested field,
-sampling, and RIP-node settings; use `--rip-grid` for the RIP-node comparison:
+radius and grid settings. Use `--radius-compare`, `--field-grid`,
+`--integration-grid`, or `--rip-grid` for one-variable checks. Use
+`--radius-grid` only for an explicit cross product:
 
 ```bash
 PYTHONPATH=. .venv/bin/python scripts/analyze_lp11_sweep.py \
@@ -171,13 +172,36 @@ PYTHONPATH=. .venv/bin/python scripts/analyze_lp11_sweep.py \
   --output runs/main
 ```
 
-The script evaluates the 300 and 500 um radii at the base field/grid settings
-and records both values. Add `--radius-grid` for the full field/sampling cross
-product, or `--rip-grid` for the RIP-node comparison with fixed field and
-sampling settings. `--radius-grid --rip-grid` enables the full cross product.
-Each row records its relative ρ change against the first successful value for
-the same width and radius. The script does not declare a scientific result
-automatically; its `report.md` is a diagnostic table for the experiment report.
+The script keeps radius, field-grid, integration-grid, and RIP-node comparisons
+separate. `--radius-grid` requests the explicit field, integration-grid, RIP-node,
+and radius cross product for custom experiments; experiments in the card use
+the dedicated `--radius-compare`, `--field-grid`, `--integration-grid`, and
+`--rip-grid` modes. Each comparison records the actual integration-grid length.
+The script does not declare a scientific result automatically; its `report.md`
+is a diagnostic table for the experiment report. `comparison_status.csv`
+separates comparisons that meet the 1% radius or 0.1% grid threshold from
+cross products that were not used as acceptance checks. The recorded radius
+check requires the 300 and 500 um pair; other sets need the explicit
+`--allow-non-300-base-radius` switch and are exploratory. A non-empty output
+directory is rejected so an earlier run cannot be overwritten.
+
+The 12 base profiles can be generated without a solver run:
+
+```bash
+PYTHONPATH=. .venv/bin/python scripts/analyze_lp11_sweep.py \
+  --profiles-only --output runs/profiles
+```
+
+The finite search for a working point contains six wavelengths at cladding
+index 1.444 plus the three other cladding indices at 1064 nm, for nine unique
+candidates. The apply script validates one clean base commit and only the
+known user file `examples/step_index_mm.csv`, copies the exact staged result,
+and leaves a backup of replaced targets:
+
+```bash
+scripts/apply_code_work_v2.sh --check /path/to/Test1116
+scripts/apply_code_work_v2.sh /path/to/Test1116
+```
 
 `normalized_rms_radius` computes
 `sqrt(integral(r^3 |field|^2 dr) / integral(r |field|^2 dr)) / Rc`.

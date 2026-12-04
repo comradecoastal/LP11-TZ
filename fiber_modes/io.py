@@ -30,13 +30,16 @@ def load_profile(
     path: str | os.PathLike[str],
     *,
     radius_unit: str = "m",
-    interpolation: Interpolation = "linear",
+    interpolation: Interpolation | None = None,
 ) -> RadialProfile:
     """Load two numeric columns from CSV as radius and refractive index.
 
-    A nonzero header is accepted and ignored. Blank lines and rows beginning
-    with ``#`` are ignored.
+    Metadata comments written by :func:`write_profile` preserve the
+    interpolation mode. An explicit ``interpolation`` argument overrides it.
     """
+    metadata = read_profile_metadata(path)
+    if interpolation is None:
+        interpolation = metadata.get("interpolation", "linear")
     if interpolation not in ("linear", "piecewise_constant"):
         raise ValueError("interpolation must be 'linear' or 'piecewise_constant'")
     scale = radius_unit_scale(radius_unit)
@@ -147,11 +150,44 @@ def write_profile(
     profile: RadialProfile,
     *,
     radius_unit: str = "m",
+    metadata: dict[str, str | float | int] | None = None,
+    overwrite: bool = True,
 ) -> None:
-    """Write a two-column ``r,n`` profile in the requested radius unit."""
+    """Write radius/index CSV with an explicit interpolation metadata header."""
     scale = radius_unit_scale(radius_unit)
-    rows = zip(profile.radius / scale, profile.index)
-    _atomic_write_csv(path, ["r", "n"], rows)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    metadata = dict(metadata or {})
+    metadata.setdefault("interpolation", profile.interpolation)
+    try:
+        with temporary.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["# metadata"])
+            for key in sorted(metadata):
+                writer.writerow([f"# {key}", metadata[key]])
+            writer.writerow(["r", "n"])
+            writer.writerows(zip(profile.radius / scale, profile.index))
+        if not overwrite and target.exists():
+            raise FileExistsError(f"refusing to overwrite existing profile {target}")
+        os.replace(temporary, target)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def read_profile_metadata(path: str | os.PathLike[str]) -> dict[str, str]:
+    """Read leading ``# key,value`` metadata lines without changing profile data."""
+    values: dict[str, str] = {}
+    source = Path(path)
+    with source.open("r", newline="", encoding="utf-8-sig") as handle:
+        for raw in handle:
+            if not raw.startswith("#"):
+                break
+            key, separator, value = raw[1:].partition(",")
+            if separator and key.strip() != "metadata":
+                values[key.strip()] = value.strip()
+    return values
 
 
 def _atomic_write_csv(path: str | os.PathLike[str], fields: list[str], rows) -> None:

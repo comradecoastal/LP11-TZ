@@ -58,6 +58,7 @@ def analyze(
         results=results,
         search_complete=complete,
         warnings=all_warnings,
+        options=options,
     )
 
 
@@ -155,10 +156,12 @@ def exact_two_mode(analysis: ModeAnalysis) -> bool:
     """Whether the physically guided set is exactly the two LP families."""
     if len(analysis.results) != 1:
         raise ValueError("two-mode check expects exactly one analyzed wavelength")
-    labels = {mode.label for mode in analysis.results[0].modes}
+    result = analysis.results[0]
+    labels = {mode.label for mode in result.modes}
     return (
         analysis.search_complete
-        and not analysis.results[0].warnings
+        and result.complete
+        and not result.warnings
         and labels == {"LP01", "LP11"}
     )
 

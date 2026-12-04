@@ -156,23 +156,55 @@ def _run_sweep(args) -> int:
     output.mkdir(parents=True, exist_ok=True)
     profiles_dir.mkdir(parents=True, exist_ok=True)
     fields_dir.mkdir(parents=True, exist_ok=True)
+    profile_summary_rows = []
 
     metrics_rows = []
     mode_rows = []
-    profile_rows = []
+    mode_status_rows = []
     failure_rows = []
     for point in points:
         name = f"w_{point.width_over_core:.3f}"
         profile_path = profiles_dir / f"{name}.csv"
-        write_profile(profile_path, point.profile, radius_unit="um")
+        write_profile(
+            profile_path,
+            point.profile,
+            radius_unit="um",
+            metadata={
+                "width_over_core": point.width_over_core,
+                "core_radius_um": args.core_radius_um,
+                "core_index": args.core_index,
+                "cladding_index": args.cladding_index,
+                "profile_end_um": args.profile_end_um,
+                "transition_nodes": args.rip_nodes,
+            },
+            overwrite=False,
+        )
         labels = sorted({mode.label for mode in point.analysis.modes})
-        profile_rows.append(
+        profile_summary_rows.append(
             [
                 point.width_over_core,
-                point.profile.radius.size,
+                args.core_radius_um,
+                args.core_index,
+                args.cladding_index,
+                point.profile.interpolation,
+                args.rip_nodes,
+                profile_path.name,
+            ]
+        )
+        exactly_two = bool(
+            point.metrics is not None
+            and point.metrics.exactly_two_mode
+            and point.analysis.search_complete
+            and not point.analysis.warnings
+        )
+        mode_status_rows.append(
+            [
+                point.width_over_core,
+                len(point.analysis.modes),
                 point.profile.interpolation,
                 " | ".join(labels),
                 point.analysis.search_complete,
+                exactly_two,
                 " | ".join(point.analysis.warnings),
             ]
         )
@@ -234,14 +266,39 @@ def _run_sweep(args) -> int:
                 point.metrics.confinement_fraction,
                 " | ".join(point.metrics.mode_labels),
                 point.metrics.exactly_two_mode,
-                "",
+                (
+                    ""
+                    if point.metrics.exactly_two_mode
+                    else "diagnostic only: guided set is not exactly LP01 and LP11"
+                ),
             ]
         )
 
     _atomic_write_csv(
         output / "profiles.csv",
-        ["width_over_core", "samples", "interpolation", "modes", "complete", "warnings"],
-        profile_rows,
+        [
+            "width_over_core",
+            "core_radius_um",
+            "core_index",
+            "cladding_index",
+            "interpolation",
+            "rip_nodes",
+            "file",
+        ],
+        profile_summary_rows,
+    )
+    _atomic_write_csv(
+        output / "mode_status.csv",
+        [
+            "width_over_core",
+            "modes_count",
+            "interpolation",
+            "modes",
+            "search_complete",
+            "exact_two_mode",
+            "warnings",
+        ],
+        mode_status_rows,
     )
     _atomic_write_csv(
         output / "modes.csv",
@@ -293,6 +350,7 @@ def _run_sweep(args) -> int:
         ],
         "outputs": {
             "profiles": str(output / "profiles.csv"),
+            "mode_status": str(output / "mode_status.csv"),
             "modes": str(output / "modes.csv"),
             "metrics": str(output / "metrics.csv"),
             "failures": str(output / "failures.csv"),

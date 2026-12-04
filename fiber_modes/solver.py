@@ -219,6 +219,85 @@ def _shooting_residual(
     return float((core_log_derivative - tail_log_derivative) / scale * edge)
 
 
+def _inward_shooting_residual(
+    neff: float,
+    order: int,
+    context: _Context,
+    grid: np.ndarray,
+) -> float:
+    """Match a decaying exterior tail to a regular solution at the origin."""
+    sampled_index = _interpolate(context.profile, grid)
+    decay = _decay(neff, context)
+    if decay <= 0:
+        return math.nan
+    edge = float(grid[-1])
+    argument = decay * edge
+    try:
+        tail_field = float(kv(order, argument))
+        tail_slope = edge * decay * float(kvp(order, argument))
+    except (FloatingPointError, OverflowError, ValueError):
+        return math.nan
+    if not math.isfinite(tail_field) or not math.isfinite(tail_slope):
+        return math.nan
+    if tail_field == 0 and tail_slope == 0:
+        return math.nan
+
+    log_radius = np.log(grid)
+    field = tail_field
+    slope = tail_slope
+    scale = max(abs(field), abs(slope), 1e-300)
+    field /= scale
+    slope /= scale
+    beta_squared = (context.k0 * neff) ** 2
+    k0_squared = context.k0 * context.k0
+    for i in range(log_radius.size - 2, -1, -1):
+        h = log_radius[i] - log_radius[i + 1]
+        radius_mid = math.exp(log_radius[i + 1] + 0.5 * h)
+        index_mid = 0.5 * (sampled_index[i] + sampled_index[i + 1])
+
+        radius = math.exp(log_radius[i + 1])
+        coeff0 = order * order - radius * radius * (
+            k0_squared * sampled_index[i + 1] ** 2 - beta_squared
+        )
+        k1r = slope
+        k1s = coeff0 * field
+
+        y2 = field + 0.5 * h * k1r
+        s2 = slope + 0.5 * h * k1s
+        coeff_mid = order * order - radius_mid * radius_mid * (
+            k0_squared * index_mid * index_mid - beta_squared
+        )
+        k2r = s2
+        k2s = coeff_mid * y2
+
+        y3 = field + 0.5 * h * k2r
+        s3 = slope + 0.5 * h * k2s
+        k3r = s3
+        k3s = coeff_mid * y3
+
+        radius = math.exp(log_radius[i])
+        coeff1 = order * order - radius * radius * (
+            k0_squared * sampled_index[i] ** 2 - beta_squared
+        )
+        y4 = field + h * k3r
+        s4 = slope + h * k3s
+        k4r = s4
+        k4s = coeff1 * y4
+
+        field += h * (k1r + 2.0 * k2r + 2.0 * k3r + k4r) / 6.0
+        slope += h * (k1s + 2.0 * k2s + 2.0 * k3s + k4s) / 6.0
+        scale = max(abs(field), abs(slope))
+        if not math.isfinite(scale) or scale == 0:
+            return math.nan
+        field /= scale
+        slope /= scale
+
+    origin_radius = math.exp(log_radius[0])
+    return (slope - order * field / origin_radius) / max(
+        abs(field), abs(slope), 1e-300
+    )
+
+
 def _analytic_step_data(profile: RadialProfile) -> tuple[float, float, float] | None:
     """Return core radius and indices for a single-step profile."""
     core = float(profile.index[0])
@@ -367,13 +446,25 @@ def _solve_impl(
     n_clad = parameters.resolve_cladding_index(profile)
     n_max = profile.max_index
     if n_max <= n_clad:
-        return [], 0, True, ["the profile has no index above its exterior cladding"]
+        return [], 0, False, ["the profile has no index above its exterior cladding"]
 
     context = _Context(profile, float(wavelength), 2 * math.pi / float(wavelength), n_clad)
     grid = _grid(profile, options)
-    report_radius = np.linspace(
-        max(grid[0], profile.max_radius * 1e-7), max_radius, options.field_points
-    )
+    # Start the retained field tightly around the profile. Integrating the
+    # vanishing exterior tail out to hundreds of micrometres introduces no
+    # useful radial resolution; it only varies the physical sample spacing
+    # when field_points is held fixed across max_radius comparisons.
+    field_start = max(grid[0], profile.max_radius * 0.1)
+    field_end = max(field_start, min(max_radius, profile.max_radius * 5.0))
+    if field_end < max_radius:
+        # Retain the requested outer radius as a single sentinel point. It
+        # verifies the tail without stretching the full field grid over a
+        # numerically empty interval.
+        report_radius = np.unique(
+            np.concatenate((np.linspace(field_start, field_end, options.field_points), [max_radius]))
+        )
+    else:
+        report_radius = np.linspace(field_start, max_radius, options.field_points)
     diagnostic_radius = np.unique(np.concatenate((grid, report_radius)))
     step = _analytic_step_data(profile)
     if step is not None and not np.isclose(
@@ -393,6 +484,7 @@ def _solve_impl(
     response_warnings: list[str] = []
     omitted_for_padding = 0
     omitted_for_confinement = 0
+    any_physically_guided = False
 
     for order in range(order_limit + 1):
         searched_max = order
@@ -418,7 +510,7 @@ def _solve_impl(
                 order,
                 n_clad,
                 n_max,
-                lambda value, angular_order: _shooting_residual(
+                lambda value, angular_order: _inward_shooting_residual(
                     value, angular_order, context, grid
                 ),
                 options.scan_points,
@@ -435,6 +527,7 @@ def _solve_impl(
             if decay <= 0:
                 continue
             guided_in_family = True
+            any_physically_guided = True
             padding = max_radius - profile.max_radius
             if math.exp(-decay * padding) > parameters.boundary_decay_fraction:
                 omitted_for_padding += 1
@@ -494,6 +587,15 @@ def _solve_impl(
         response_warnings.append(
             f"{omitted_for_confinement} guided mode candidate(s) were omitted by "
             "the requested minimum confinement fraction"
+        )
+    if not any_physically_guided:
+        # An advertised complete search must not hide a failed root scan. A
+        # profile above the exterior cladding is expected to guide at least
+        # the fundamental family; acceptance filters are tracked separately.
+        complete = False
+        response_warnings.append(
+            "no physically guided LP roots were found; the angular search is "
+            "incomplete or the profile is below cutoff"
         )
     if not all_modes:
         response_warnings.append("no guided LP modes satisfy the current acceptance filters")
