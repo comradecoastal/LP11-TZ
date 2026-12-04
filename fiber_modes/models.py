@@ -9,6 +9,18 @@ import numpy as np
 
 Interpolation = Literal["linear", "piecewise_constant"]
 
+FAILURE_CODES = (
+    "NO_GUIDED_ROOT",
+    "SEARCH_INCOMPLETE",
+    "PADDING_OMITTED",
+    "CONFINEMENT_FILTERED",
+    "FIELD_CONSTRUCTION_FAILED",
+    "METRIC_UNAVAILABLE",
+    "MODE_SET_MISMATCH",
+    "SOLVER_WARNING",
+    "PROFILE_INVALID",
+)
+
 
 @dataclass(frozen=True)
 class RadialProfile:
@@ -193,6 +205,8 @@ class ModeAnalysis:
     results: list[WavelengthAnalysis]
     search_complete: bool
     warnings: list[str] = field(default_factory=list)
+    failure_codes: list[str] = field(default_factory=list)
+    metric_available: bool = True
     options: SolverOptions | None = field(default=None, repr=False)
 
     @property
@@ -202,16 +216,70 @@ class ModeAnalysis:
     @property
     def integration_grid_points(self) -> int:
         """Number of radius samples used by the solver for this profile."""
-        options = getattr(self, "options", None) or SolverOptions()
-        edge = self.profile.max_radius
-        count = int(
-            np.clip(
-                options.samples_per_feature * max(self.profile.radius.size, 16),
-                options.min_samples,
-                options.max_samples,
-            )
+        from .solver import _grid
+
+        return int(_grid(self.profile, self.options or SolverOptions()).size)
+
+    @property
+    def field_grid_points(self) -> int:
+        """Number of samples in the saved LP11 field, or zero if it is absent."""
+        modes = [mode for mode in self.modes if mode.label == "LP11"]
+        return len(modes[0].radial_radius) if len(modes) == 1 else 0
+
+    @property
+    def field_grid_kind(self) -> str:
+        """Whether the saved LP11 field has an explicit outer sentinel node."""
+        points = self.field_grid_points
+        if not points:
+            return ""
+        requested = self.options.field_points if self.options is not None else 0
+        if points == requested:
+            return "uniform"
+        if points == requested + 1:
+            return "sentinel"
+        raise ValueError(
+            f"saved LP11 field has {points} nodes; expected {requested} or "
+            f"{requested + 1}"
         )
-        return int(np.unique(np.concatenate((np.geomspace(edge * 1e-7, edge, count), self.profile.radius))).size)
+
+    @property
+    def field_internal_nodes(self) -> int:
+        points = self.field_grid_points
+        return points - 1 if self.field_grid_kind == "sentinel" else points
+
+    @property
+    def field_tail_nodes(self) -> int:
+        return 1 if self.field_grid_kind == "sentinel" else 0
+
+    @property
+    def admissible_two_mode(self) -> bool:
+        """Single stored acceptance predicate used by every report and gate."""
+        if len(self.results) != 1:
+            return False
+        result = self.results[0]
+        labels = {mode.label for mode in result.modes}
+        lp11 = [mode for mode in result.modes if mode.label == "LP11"]
+        if not lp11:
+            return False
+        radius = np.asarray(lp11[0].radial_radius, dtype=float)
+        field = np.asarray(lp11[0].radial_field, dtype=float)
+        return bool(
+            labels == {"LP01", "LP11"}
+            and self.search_complete
+            and result.complete
+            and not result.warnings
+            and not self.warnings
+            and not self.failure_codes
+            and self.metric_available
+            and len(lp11) == 1
+            and radius.ndim == 1
+            and field.ndim == 1
+            and radius.size == field.size
+            and radius.size >= 2
+            and np.all(np.isfinite(radius))
+            and np.all(np.isfinite(field))
+            and np.any(field != 0)
+        )
 
 
 def count_radial_zeros(radius: np.ndarray, field: np.ndarray, angular_order: int = 0) -> int:

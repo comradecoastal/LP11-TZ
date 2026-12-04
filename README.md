@@ -185,6 +185,11 @@ check requires the 300 and 500 um pair; other sets need the explicit
 `--allow-non-300-base-radius` switch and are exploratory. A non-empty output
 directory is rejected so an earlier run cannot be overwritten.
 
+`field_points` is refined over the profile-resolved field interval and the
+requested computational radius remains one sentinel node at the end. The saved
+field therefore has `field_points` or `field_points + 1` nodes; the sentinel is
+not allowed to replace the profile portion of a coarse field.
+
 The 12 base profiles can be generated without a solver run:
 
 ```bash
@@ -194,14 +199,20 @@ PYTHONPATH=. .venv/bin/python scripts/analyze_lp11_sweep.py \
 
 The finite search for a working point contains six wavelengths at cladding
 index 1.444 plus the three other cladding indices at 1064 nm, for nine unique
-candidates. The apply script validates one clean base commit and only the
-known user file `examples/step_index_mm.csv`, copies the exact staged result,
-and leaves a backup of replaced targets:
+candidates. The apply script validates the recorded base commit and exact
+target checksums, rejects unexpected untracked files, copies the exact staged
+result, runs the regression suite, and restores targets if installation fails.
+It keeps a backup of replaced targets:
 
 ```bash
 scripts/apply_code_work_v2.sh --check /path/to/Test1116
 scripts/apply_code_work_v2.sh /path/to/Test1116
 ```
+
+The full series writes the recorded CSV schemas, three figures, source hashes,
+environment versions, configuration, and `reproducibility/acceptance.csv`.
+The working-point search writes `planning/working-point/search.csv` and
+`planning/working-point/selection.csv`.
 
 `normalized_rms_radius` computes
 `sqrt(integral(r^3 |field|^2 dr) / integral(r |field|^2 dr)) / Rc`.

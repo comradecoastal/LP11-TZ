@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .models import (
+    FAILURE_CODES,
     FiberParameters,
     LPMode,
     ModeAnalysis,
@@ -52,12 +53,31 @@ def analyze(
             )
         )
         complete = complete and wavelength_complete
+    codes: list[str] = []
+    labels = {mode.label for mode in [item for result in results for item in result.modes]}
+    if not labels:
+        codes.append("NO_GUIDED_ROOT")
+    if not complete:
+        codes.append("SEARCH_INCOMPLETE")
+    if any(
+        phrase in warning
+        for warning in all_warnings
+        for phrase in ("max_radius", "boundary", "evanescent decay")
+    ):
+        codes.append("PADDING_OMITTED")
+    if any("confinement" in warning for warning in all_warnings):
+        codes.append("CONFINEMENT_FILTERED")
+    if any(mode.label == "LP11" and not _field_is_finite(mode) for mode in results[0].modes):
+        codes.append("FIELD_CONSTRUCTION_FAILED")
+    if all_warnings:
+        codes.append("SOLVER_WARNING")
     return ModeAnalysis(
         profile=profile,
         parameters=parameters,
         results=results,
         search_complete=complete,
         warnings=all_warnings,
+        failure_codes=list(dict.fromkeys(code for code in codes if code in FAILURE_CODES)),
         options=options,
     )
 
@@ -95,6 +115,66 @@ def normalized_rms_radius(radius, field, core_radius: float) -> tuple[float, flo
     intensity = np.abs(field) ** 2
     maximum_radius = float(radius[int(np.argmax(intensity))])
     return rho, maximum_radius / core_radius
+
+
+def tail_audit(
+    profile: RadialProfile,
+    mode: LPMode,
+    *,
+    max_radius: float,
+    core_radius: float,
+    transition_outer_radius: float | None = None,
+    control_grid_points: int = 20000,
+) -> dict[str, float | int | str]:
+    """Recompute LP11 on a dense geometric grid and audit the discarded tail."""
+    if control_grid_points < 20000:
+        raise ValueError("tail audit requires at least 20000 control-grid points")
+    report_rho, _ = normalized_rms_radius(
+        mode.radial_radius, mode.radial_field, core_radius
+    )
+    radius = np.geomspace(
+        1e-7,
+        max_radius,
+        control_grid_points,
+    )
+    from .solver import _Context, _mode_field
+
+    context = _Context(
+        profile,
+        float(mode.wavelength),
+        2.0 * math.pi / float(mode.wavelength),
+        profile.cladding_index,
+    )
+    field = _mode_field(
+        float(mode.effective_index),
+        mode.angular_order,
+        context,
+        radius,
+    )
+    dense_rho, _ = normalized_rms_radius(radius, field, core_radius)
+    relative = abs(dense_rho - report_rho) / dense_rho
+    intensity = np.abs(field) ** 2 * radius
+    outer = profile.max_radius if transition_outer_radius is None else transition_outer_radius
+    total = float(np.trapezoid(intensity, radius))
+    outside = radius > outer
+    tail = 0.0
+    if np.any(outside):
+        indices = np.flatnonzero(outside)
+        start = int(indices[0])
+        if start > 0:
+            tail = float(
+                np.trapezoid(intensity[start - 1 :], radius[start - 1 :]) / total
+            )
+    within = relative <= 0.001 and tail <= 1e-4
+    return {
+        "rho_report": report_rho,
+        "rho_dense": dense_rho,
+        "relative_rho_change": relative,
+        "tail_energy_fraction": tail,
+        "control_grid_points": control_grid_points,
+        "audit_n_eff": float(mode.effective_index),
+        "state": "within_threshold" if within else "not_within_threshold",
+    }
 
 
 def intensity_rms_radius(radius, field) -> float:
@@ -154,16 +234,40 @@ def find_lp11_mode(analysis: ModeAnalysis) -> LPMode | None:
 
 def exact_two_mode(analysis: ModeAnalysis) -> bool:
     """Whether the physically guided set is exactly the two LP families."""
-    if len(analysis.results) != 1:
-        raise ValueError("two-mode check expects exactly one analyzed wavelength")
-    result = analysis.results[0]
-    labels = {mode.label for mode in result.modes}
+    return analysis.admissible_two_mode
+
+
+def _field_is_finite(mode: LPMode) -> bool:
+    radius = np.asarray(mode.radial_radius, dtype=float)
+    field = np.asarray(mode.radial_field, dtype=float)
     return (
-        analysis.search_complete
-        and result.complete
-        and not result.warnings
-        and labels == {"LP01", "LP11"}
+        radius.ndim == 1
+        and field.ndim == 1
+        and radius.size == field.size
+        and radius.size >= 2
+        and bool(np.all(np.isfinite(radius)))
+        and bool(np.all(np.isfinite(field)))
+        and bool(np.any(field != 0))
     )
+
+
+def failure_codes_for(analysis: ModeAnalysis, *, metric_available: bool = True) -> list[str]:
+    """Return stable machine-readable failure codes for one analysis."""
+    codes = list(analysis.failure_codes)
+    labels = {mode.label for mode in analysis.modes}
+    if labels != {"LP01", "LP11"}:
+        codes.append("MODE_SET_MISMATCH")
+    if not metric_available:
+        codes.append("METRIC_UNAVAILABLE")
+    return list(dict.fromkeys(code for code in codes if code in FAILURE_CODES))
+
+
+def mark_metric_unavailable(analysis: ModeAnalysis) -> list[str]:
+    """Store a metric failure in the analysis and return the updated codes."""
+    analysis.metric_available = False
+    if "METRIC_UNAVAILABLE" not in analysis.failure_codes:
+        analysis.failure_codes.append("METRIC_UNAVAILABLE")
+    return list(analysis.failure_codes)
 
 
 @dataclass(frozen=True)
@@ -181,18 +285,27 @@ def measure_lp11(analysis: ModeAnalysis, core_radius: float) -> LP11Metrics:
     """Measure LP11 and preserve the full mode-composition condition."""
     mode = find_lp11_mode(analysis)
     if mode is None:
+        mark_metric_unavailable(analysis)
         raise ValueError("LP11 field was not found")
     rho, rmax_over_rc = normalized_rms_radius(
         mode.radial_radius, mode.radial_field, core_radius
     )
     width = percentile_width(mode.radial_radius, mode.radial_field) / core_radius
     if not all(math.isfinite(value) for value in (rho, rmax_over_rc, width)):
+        mark_metric_unavailable(analysis)
         raise ValueError("LP11 metric is not finite")
     if not math.isfinite(mode.effective_index) or not math.isfinite(
         mode.confinement_fraction
     ):
+        mark_metric_unavailable(analysis)
         raise ValueError("LP11 diagnostic values are not finite")
+    if not analysis.admissible_two_mode:
+        mark_metric_unavailable(analysis)
+        raise ValueError("LP11 metric is diagnostic: mode set or search is not admissible")
     labels = tuple(sorted({item.label for item in analysis.results[0].modes}))
+    admissible = exact_two_mode(analysis) and all(
+        math.isfinite(value) for value in (rho, rmax_over_rc, width, mode.effective_index, mode.confinement_fraction)
+    )
     return LP11Metrics(
         rho=rho,
         rmax_over_rc=rmax_over_rc,
@@ -200,7 +313,7 @@ def measure_lp11(analysis: ModeAnalysis, core_radius: float) -> LP11Metrics:
         effective_index=mode.effective_index,
         confinement_fraction=mode.confinement_fraction,
         mode_labels=labels,
-        exactly_two_mode=exact_two_mode(analysis),
+        exactly_two_mode=admissible,
     )
 
 
@@ -283,6 +396,7 @@ def analyze_lp11_sweep(
             metrics = measure_lp11(analysis, core_radius)
         except (ValueError, RuntimeError) as exc:
             metrics = None
+            mark_metric_unavailable(analysis)
             error = str(exc)
         else:
             error = None

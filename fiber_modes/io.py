@@ -72,6 +72,10 @@ def load_profile(
                     ) from None
                 if header_state == "unknown":
                     header_state = "absent"
+                if radii and radius <= radii[-1]:
+                    raise ValueError(
+                        f"{source}:{line_number}: radii must be strictly increasing"
+                    )
                 radii.append(radius)
                 indices.append(index)
     except OSError as exc:

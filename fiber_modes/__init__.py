@@ -15,20 +15,24 @@ from .analysis import (
     analyze_lp11_sweep,
     analyze_wavelengths,
     exact_two_mode,
+    failure_codes_for,
     find_lp11_mode,
     intensity_rms_radius,
     measure_lp11,
+    mark_metric_unavailable,
     normalized_rms_radius,
     percentile_width,
+    tail_audit,
 )
 from .io import load_profile, read_profile_metadata, write_profile
-from .models import FiberParameters, LPMode, RadialProfile, SolverOptions
+from .models import FAILURE_CODES, FiberParameters, LPMode, ModeAnalysis, RadialProfile, SolverOptions
 from .plotting import plot_lp11_sweep, plot_mode, plot_radial_profile
 from .profiles import build_width_sweep, graded_profile
 from .solver import solve_lp_modes
 
 __all__ = [
     "FiberParameters",
+    "FAILURE_CODES",
     "LPMode",
     "LP11Metrics",
     "ModeAnalysis",
@@ -40,17 +44,20 @@ __all__ = [
     "analyze_wavelengths",
     "build_width_sweep",
     "exact_two_mode",
+    "failure_codes_for",
     "find_lp11_mode",
     "intensity_rms_radius",
     "graded_profile",
     "load_profile",
     "measure_lp11",
+    "mark_metric_unavailable",
     "normalized_rms_radius",
     "percentile_width",
     "plot_lp11_sweep",
     "plot_mode",
     "plot_radial_profile",
     "read_profile_metadata",
+    "tail_audit",
     "solve_lp_modes",
     "write_profile",
 ]

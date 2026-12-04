@@ -74,12 +74,16 @@ def build_parser() -> argparse.ArgumentParser:
     sweep.add_argument("--core-radius-um", type=float, default=4.1)
     sweep.add_argument("--profile-end-um", type=float, default=10.0)
     sweep.add_argument("--max-radius-um", type=float, default=300.0)
+    sweep.add_argument("--max-angular-order", type=int, default=64)
+    sweep.add_argument("--min-confined-fraction", type=float, default=0.0)
+    sweep.add_argument("--boundary-decay-fraction", type=float, default=1e-4)
     sweep.add_argument("--rip-nodes", type=int, default=4)
     sweep.add_argument("--field-points", type=int, default=2000)
     sweep.add_argument("--scan-points", type=int, default=240)
     sweep.add_argument("--samples-per-feature", type=int, default=64)
     sweep.add_argument("--min-samples", type=int, default=512)
     sweep.add_argument("--max-samples", type=int, default=16384)
+    sweep.add_argument("--effective-index-tolerance", type=float, default=1e-9)
     sweep.add_argument("--output", type=Path, default=Path("lp11_sweep_output"))
     sweep.add_argument("--json", action="store_true", help="print machine-readable JSON summary")
     return parser
@@ -141,13 +145,36 @@ def _run_sweep(args) -> int:
         max_samples=args.max_samples,
         scan_points=args.scan_points,
         field_points=args.field_points,
+        effective_index_tolerance=args.effective_index_tolerance,
+        max_angular_order=args.max_angular_order,
     )
+    parameters = {
+        "wavelength_nm": args.wavelength * wavelength_scale * 1e9,
+        "core_index": args.core_index,
+        "cladding_index": args.cladding_index,
+        "core_radius_um": args.core_radius_um,
+        "profile_end_um": args.profile_end_um,
+        "max_radius_um": args.max_radius_um,
+        "rip_nodes": args.rip_nodes,
+        "field_points": args.field_points,
+        "scan_points": args.scan_points,
+        "samples_per_feature": args.samples_per_feature,
+        "min_samples": args.min_samples,
+        "max_samples": args.max_samples,
+        "effective_index_tolerance": args.effective_index_tolerance,
+        "max_angular_order": args.max_angular_order,
+        "min_confined_fraction": args.min_confined_fraction,
+        "boundary_decay_fraction": args.boundary_decay_fraction,
+    }
     points = analyze_lp11_sweep(
         profiles,
         args.wavelength * wavelength_scale,
         core_radius=args.core_radius_um * 1e-6,
         max_radius=args.max_radius_um * 1e-6,
         cladding_index=args.cladding_index,
+        max_angular_order=args.max_angular_order,
+        min_confined_fraction=args.min_confined_fraction,
+        boundary_decay_fraction=args.boundary_decay_fraction,
         options=options,
     )
     output = args.output
@@ -299,6 +326,11 @@ def _run_sweep(args) -> int:
             "warnings",
         ],
         mode_status_rows,
+    )
+    _atomic_write_csv(
+        output / "parameters.csv",
+        ["parameter", "value"],
+        [[key, value] for key, value in parameters.items()],
     )
     _atomic_write_csv(
         output / "modes.csv",

@@ -28,7 +28,7 @@ class _Context:
     n_clad: float
 
 
-@njit(cache=True)
+@njit(cache=False)
 def _linear_lookup(
     radius: np.ndarray, values: np.ndarray, query: np.ndarray
 ) -> np.ndarray:
@@ -53,7 +53,7 @@ def _linear_lookup(
     return result
 
 
-@njit(cache=True)
+@njit(cache=False)
 def _constant_lookup(
     radius: np.ndarray, values: np.ndarray, query: np.ndarray
 ) -> np.ndarray:
@@ -68,7 +68,7 @@ def _constant_lookup(
     return result
 
 
-@njit(cache=True)
+@njit(cache=False)
 def _propagate_log_radius(
     log_radius: np.ndarray,
     sampled_index: np.ndarray,
@@ -403,6 +403,73 @@ def _mode_field(
     return result / peak
 
 
+def report_radius_grid(
+    max_radius: float,
+    field_points: int,
+    *,
+    profile_end_radius: float | None = None,
+) -> np.ndarray:
+    """Return the canonical saved-field grid for one computational radius.
+
+    The dense field stays near the profile and the requested outer radius is
+    retained as one sentinel node. Keeping this construction in one function
+    prevents a field-grid comparison from silently changing the field model.
+    """
+    profile_edge = max_radius if profile_end_radius is None else profile_end_radius
+    # The radial measure r suppresses the core of a narrow LP11 profile. A
+    # coarse grid must therefore start below a few nanometres rather than at
+    # 10% of the profile radius. Otherwise changing field_points changes rho.
+    field_start = max(profile_edge * 1e-5, np.finfo(float).tiny)
+    field_end = max(field_start, min(max_radius, profile_edge * 5.0))
+    inner = np.linspace(field_start, field_end, field_points)
+    if field_end < max_radius:
+        return np.unique(np.concatenate((inner, [max_radius])))
+    return inner
+
+
+def field_from_effective_index(
+    profile: RadialProfile,
+    *,
+    effective_index: float,
+    angular_order: int,
+    wavelength: float,
+    max_radius: float,
+    field_points: int,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Build LP11 and confinement on the canonical saved-field grid."""
+    radius = report_radius_grid(
+        max_radius,
+        field_points,
+        profile_end_radius=profile.max_radius,
+    )
+    if radius[radius <= profile.max_radius].size < field_points:
+        # Rebuild the profile portion with the requested number of nodes. The
+        # outer radius remains a single sentinel, so total points equal
+        # field_points + 1 while the resolved profile interval is preserved.
+        field_start = max(profile.max_radius * 1e-5, np.finfo(float).tiny)
+        profile_edge = min(max_radius, profile.max_radius * 5.0)
+        inner = np.linspace(field_start, profile_edge, field_points)
+        radius = np.unique(
+            np.concatenate((inner, [max_radius]))
+            if profile_edge < max_radius
+            else (inner,)
+        )
+    context = _Context(
+        profile,
+        float(wavelength),
+        2 * math.pi / float(wavelength),
+        profile.cladding_index,
+    )
+    field = _mode_field(
+        float(effective_index),
+        angular_order,
+        context,
+        radius,
+    )
+    confinement = _confinement(field, radius, profile.max_radius)
+    return radius, field, confinement
+
+
 def _confinement(field: np.ndarray, radius: np.ndarray, edge: float) -> float:
     weight = field * field * radius
     total = float(np.trapezoid(weight, radius))
@@ -454,17 +521,11 @@ def _solve_impl(
     # vanishing exterior tail out to hundreds of micrometres introduces no
     # useful radial resolution; it only varies the physical sample spacing
     # when field_points is held fixed across max_radius comparisons.
-    field_start = max(grid[0], profile.max_radius * 0.1)
-    field_end = max(field_start, min(max_radius, profile.max_radius * 5.0))
-    if field_end < max_radius:
-        # Retain the requested outer radius as a single sentinel point. It
-        # verifies the tail without stretching the full field grid over a
-        # numerically empty interval.
-        report_radius = np.unique(
-            np.concatenate((np.linspace(field_start, field_end, options.field_points), [max_radius]))
-        )
-    else:
-        report_radius = np.linspace(field_start, max_radius, options.field_points)
+    report_radius = report_radius_grid(
+        max_radius,
+        options.field_points,
+        profile_end_radius=profile.max_radius,
+    )
     diagnostic_radius = np.unique(np.concatenate((grid, report_radius)))
     step = _analytic_step_data(profile)
     if step is not None and not np.isclose(
@@ -481,6 +542,8 @@ def _solve_impl(
     all_modes: list[LPMode] = []
     searched_max = 0
     complete = False
+    empty_orders_seen = 0
+    consecutive_empty_orders = 0
     response_warnings: list[str] = []
     omitted_for_padding = 0
     omitted_for_confinement = 0
@@ -488,6 +551,7 @@ def _solve_impl(
 
     for order in range(order_limit + 1):
         searched_max = order
+        roots: list[float]
         if step is not None:
             core_radius, n_core, _ = step
             roots = _scan_roots(
@@ -565,15 +629,23 @@ def _solve_impl(
                     radial_field=field,
                 )
             )
+        if not roots:
+            empty_orders_seen += 1
         family.sort(key=lambda mode: mode.effective_index, reverse=True)
         for radial_order, mode in enumerate(family, start=1):
             mode.radial_order = radial_order
             mode.label = f"LP{order}{radial_order}"
             all_modes.append(mode)
 
-        if not explicit_limit and order > 0 and not physically_guided_in_family:
-            # LP cutoff grows with angular order for a circular waveguide, so a
-            # confirmed empty order establishes completeness of lower orders.
+        # A single empty order is not sufficient evidence: smooth profiles can
+        # produce a numerically empty intermediate order. Search completeness
+        # depends on the last guided root, including roots omitted later by a
+        # reporting filter, rather than on accepted output modes alone.
+        if guided_in_family:
+            consecutive_empty_orders = 0
+        else:
+            consecutive_empty_orders += 1
+        if any_physically_guided and consecutive_empty_orders >= 2:
             complete = True
             break
 
@@ -588,7 +660,7 @@ def _solve_impl(
             f"{omitted_for_confinement} guided mode candidate(s) were omitted by "
             "the requested minimum confinement fraction"
         )
-    if not any_physically_guided:
+    if not all_modes and not omitted_for_confinement:
         # An advertised complete search must not hide a failed root scan. A
         # profile above the exterior cladding is expected to guide at least
         # the fundamental family; acceptance filters are tracked separately.

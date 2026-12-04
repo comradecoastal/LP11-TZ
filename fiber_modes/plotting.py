@@ -86,7 +86,7 @@ def plot_mode(
 
 def plot_dispersion(analysis, output: str | Path | None = None):
     """Plot effective index versus wavelength for every mode label."""
-    fig, ax = plt.subplots(figsize=(7, 4.5))
+    fig, ax = plt.subplots(figsize=(7, 4.5), dpi=160)
     def label_key(label: str):
         match = re.fullmatch(r"LP(\d+)(\d+)", label)
         if match is None:
@@ -122,11 +122,15 @@ def plot_lp11_sweep(points, output_directory: str | Path) -> list[Path]:
 
     target = Path(output_directory)
     target.mkdir(parents=True, exist_ok=True)
-    usable = [point for point in points if point.metrics is not None]
+    usable = [
+        point
+        for point in points
+        if point.metrics is not None and point.metrics.exactly_two_mode
+    ]
     widths = [point.width_over_core for point in usable]
     rho = [point.metrics.rho for point in usable]
 
-    fig, ax = plt.subplots(figsize=(7, 4.5))
+    fig, ax = plt.subplots(figsize=(7, 4.5), dpi=160)
     main = [
         point
         for point in usable
@@ -177,7 +181,7 @@ def plot_lp11_sweep(points, output_directory: str | Path) -> list[Path]:
     fig.savefig(dependence_path, dpi=160)
     plt.close(fig)
 
-    fig, ax = plt.subplots(figsize=(8, 4.5))
+    fig, ax = plt.subplots(figsize=(8, 4.5), dpi=160)
     for point in usable:
         mode = next(item for item in point.analysis.modes if item.label == "LP11")
         ax.plot(
@@ -193,19 +197,24 @@ def plot_lp11_sweep(points, output_directory: str | Path) -> list[Path]:
     fig.savefig(overlay_path, dpi=160)
     plt.close(fig)
 
-    count = len(points)
+    admissible = [point for point in points if point.metrics.exactly_two_mode]
+    count = len(admissible)
     columns = 3
     rows = max(1, (count + columns - 1) // columns)
-    fig, axes = plt.subplots(rows, columns, figsize=(12, 3.1 * rows), squeeze=False)
-    for ax, point in zip(axes.flat, points):
+    fig, axes = plt.subplots(
+        rows,
+        columns,
+        figsize=(12, 3.1 * rows),
+        dpi=160,
+        squeeze=False,
+    )
+    for ax, point in zip(axes.flat, admissible):
         radius_um = point.profile.radius * 1e6
         ax.plot(radius_um, point.profile.index, color="tab:orange", label="RIP")
         ax.set_xlabel("radius (µm)")
         ax.set_ylabel("refractive index", color="tab:orange")
-        mode = (
-            next((item for item in point.analysis.modes if item.label == "LP11"), None)
-            if point.metrics is not None
-            else None
+        mode = next(
+            (item for item in point.analysis.modes if item.label == "LP11"), None
         )
         if mode is not None:
             field_ax = ax.twinx()
@@ -219,7 +228,7 @@ def plot_lp11_sweep(points, output_directory: str | Path) -> list[Path]:
         ax.grid(alpha=0.2)
     for ax in axes.flat[count:]:
         ax.set_visible(False)
-    panels_path = target / "rip_and_lp11.png"
+    panels_path = target / "lp11_profile_panels.png"
     fig.tight_layout()
     fig.savefig(panels_path, dpi=160)
     plt.close(fig)
