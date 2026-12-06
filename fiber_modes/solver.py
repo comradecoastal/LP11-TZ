@@ -416,12 +416,20 @@ def report_radius_grid(
     prevents a field-grid comparison from silently changing the field model.
     """
     profile_edge = max_radius if profile_end_radius is None else profile_end_radius
-    # The radial measure r suppresses the core of a narrow LP11 profile. A
-    # coarse grid must therefore start below a few nanometres rather than at
-    # 10% of the profile radius. Otherwise changing field_points changes rho.
+    # LP11 carries a sharp radial structure near the core, while its retained
+    # evanescent tail extends well beyond the profile. Allocate most samples to
+    # the core region and concentrate the remainder on the outer decay range.
     field_start = max(profile_edge * 1e-5, np.finfo(float).tiny)
-    field_end = max(field_start, min(max_radius, profile_edge * 5.0))
-    inner = np.linspace(field_start, field_end, field_points)
+    split = max(field_start, profile_edge * 0.6)
+    field_end = max(split, min(max_radius, profile_edge * 5.0))
+    core_points = max(2, round((field_points - 1) * 0.7))
+    tail_points = field_points - core_points
+    inner_core = np.linspace(field_start, split, core_points, endpoint=False)
+    if tail_points > 0 and field_end > split:
+        inner_tail = np.geomspace(split, field_end, tail_points)
+        inner = np.unique(np.concatenate((inner_core, inner_tail)))
+    else:
+        inner = np.linspace(field_start, field_end, field_points)
     if field_end < max_radius:
         return np.unique(np.concatenate((inner, [max_radius])))
     return inner
@@ -442,18 +450,6 @@ def field_from_effective_index(
         field_points,
         profile_end_radius=profile.max_radius,
     )
-    if radius[radius <= profile.max_radius].size < field_points:
-        # Rebuild the profile portion with the requested number of nodes. The
-        # outer radius remains a single sentinel, so total points equal
-        # field_points + 1 while the resolved profile interval is preserved.
-        field_start = max(profile.max_radius * 1e-5, np.finfo(float).tiny)
-        profile_edge = min(max_radius, profile.max_radius * 5.0)
-        inner = np.linspace(field_start, profile_edge, field_points)
-        radius = np.unique(
-            np.concatenate((inner, [max_radius]))
-            if profile_edge < max_radius
-            else (inner,)
-        )
     context = _Context(
         profile,
         float(wavelength),

@@ -28,7 +28,7 @@ from .io import load_profile, read_profile_metadata, write_profile
 from .models import FAILURE_CODES, FiberParameters, LPMode, ModeAnalysis, RadialProfile, SolverOptions
 from .plotting import plot_lp11_sweep, plot_mode, plot_radial_profile
 from .profiles import build_width_sweep, graded_profile
-from .solver import solve_lp_modes
+from .solver import report_radius_grid, solve_lp_modes
 
 __all__ = [
     "FiberParameters",
@@ -57,6 +57,7 @@ __all__ = [
     "plot_mode",
     "plot_radial_profile",
     "read_profile_metadata",
+    "report_radius_grid",
     "tail_audit",
     "solve_lp_modes",
     "write_profile",

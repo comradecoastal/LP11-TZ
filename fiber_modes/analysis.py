@@ -125,15 +125,15 @@ def tail_audit(
     core_radius: float,
     transition_outer_radius: float | None = None,
     control_grid_points: int = 20000,
-) -> dict[str, float | int | str]:
-    """Recompute LP11 on a dense geometric grid and audit the discarded tail."""
+) -> dict[str, float | int | str | bool]:
+    """Recompute LP11 on a dense grid and audit the radial boundary and rho."""
     if control_grid_points < 20000:
         raise ValueError("tail audit requires at least 20000 control-grid points")
-    report_rho, _ = normalized_rms_radius(
-        mode.radial_radius, mode.radial_field, core_radius
-    )
+    report_radius = np.asarray(mode.radial_radius, dtype=float)
+    report_field = np.asarray(mode.radial_field, dtype=float)
+    report_rho, _ = normalized_rms_radius(report_radius, report_field, core_radius)
     radius = np.geomspace(
-        1e-7,
+        max(float(profile.max_radius) * 1e-5, np.finfo(float).tiny),
         max_radius,
         control_grid_points,
     )
@@ -154,6 +154,21 @@ def tail_audit(
     dense_rho, _ = normalized_rms_radius(radius, field, core_radius)
     relative = abs(dense_rho - report_rho) / dense_rho
     intensity = np.abs(field) ** 2 * radius
+    squared_weight = intensity * radius**2
+    full_squared_rho = float(np.trapezoid(squared_weight, radius)) / float(
+        np.trapezoid(intensity, radius)
+    )
+    truncated_radius = report_radius[report_radius < max_radius]
+    if truncated_radius.size:
+        dense_inside = radius <= float(truncated_radius[-1])
+        truncated_squared_rho = float(
+            np.trapezoid(squared_weight[dense_inside], radius[dense_inside])
+        ) / float(np.trapezoid(intensity[dense_inside], radius[dense_inside]))
+        omitted_rho_contribution = (
+            full_squared_rho - truncated_squared_rho
+        ) / full_squared_rho
+    else:
+        omitted_rho_contribution = math.nan
     outer = profile.max_radius if transition_outer_radius is None else transition_outer_radius
     total = float(np.trapezoid(intensity, radius))
     outside = radius > outer
@@ -165,11 +180,20 @@ def tail_audit(
             tail = float(
                 np.trapezoid(intensity[start - 1 :], radius[start - 1 :]) / total
             )
-    within = relative <= 0.001 and tail <= 1e-4
+    # The saved field is the object admitted by the acceptance matrix. The
+    # audit field is normalized on its own computational edge, so its last
+    # value cannot test whether the saved profile has decayed there.
+    boundary_fraction = float(
+        np.abs(report_field[-1])
+        / max(float(np.max(np.abs(report_field))), np.finfo(float).tiny)
+    )
+    within = relative <= 0.001 and boundary_fraction <= 1e-4
     return {
         "rho_report": report_rho,
         "rho_dense": dense_rho,
         "relative_rho_change": relative,
+        "boundary_field_fraction": boundary_fraction,
+        "tail_rho_contribution": omitted_rho_contribution,
         "tail_energy_fraction": tail,
         "control_grid_points": control_grid_points,
         "audit_n_eff": float(mode.effective_index),

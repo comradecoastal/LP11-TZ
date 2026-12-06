@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import platform
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,6 +80,7 @@ class Comparison:
     width: float
     baseline: RunRecord
     candidate: RunRecord
+    step_index: int = 0
 
 
 @dataclass(frozen=True)
@@ -122,14 +124,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-radius-um", type=_numbers, default=[300.0, 500.0]
     )
-    parser.add_argument("--rip-nodes", type=_integers, default=[4, 65])
+    parser.add_argument("--rip-nodes", type=_integers, default=[4, 9, 17, 33, 65])
     parser.add_argument("--base-rip-nodes", type=int, default=4)
-    parser.add_argument("--field-points", type=_integers, default=[2000, 20000])
+    parser.add_argument(
+        "--field-points",
+        type=_integers,
+        default=[64000, 1000, 2000, 4000, 8000, 16000, 32000, 64000],
+    )
     parser.add_argument(
         "--base-field-points",
         type=int,
-        default=2000,
-        help="field grid retained when not collecting the full grid cross product",
+        default=64000,
+        help="converged field grid used for the reported rho and one-variable checks",
     )
     parser.add_argument("--scan-points", type=int, default=240)
     parser.add_argument("--effective-index-tolerance", type=float, default=1e-9)
@@ -204,7 +210,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--small-width-grid",
         action="store_true",
-        help="compare field points 1000 and 4000 with 2000 at width 0.05 Rc",
+        help="compare field points 250 through 8000 at width 0.05 Rc",
     )
     parser.add_argument(
         "--radius-grid",
@@ -272,14 +278,19 @@ def _base_config(args) -> RunConfig:
 def _config_set(args) -> tuple[list[RunConfig], list[RunConfig]]:
     """Return the 12-profile base set and the additional comparisons separately."""
     base = _base_config(args)
-    base_set = [
-        base,
-        _replacement_configs(base, "radius_um", (500.0,))[0],
-    ]
+    base_set = [base]
+    # The converged base is evaluated twice so ``_reuse_field_grid`` can build
+    # the final 32000-to-64000 field pair without replacing its source record.
     checks = []
     if getattr(args, "field_grid", False):
         checks.extend(
-            _replacement_configs(base, "field_points", (value for value in args.field_points if value != base.field_points))
+            _replacement_configs(
+                base,
+                "field_points",
+                dict.fromkeys(
+                    value for value in args.field_points if value != base.field_points
+                ),
+            )
         )
     if getattr(args, "integration_grid", False):
         checks.extend(
@@ -313,9 +324,12 @@ def _config_set(args) -> tuple[list[RunConfig], list[RunConfig]]:
             for nodes in args.rip_nodes
             if nodes != base.rip_nodes
         )
-    if getattr(args, "small_width_grid", False):
-        checks.extend(_replacement_configs(base, "field_points", (1000, 4000)))
+    checks.append(base)
     return base_set, checks
+
+
+def _radius_config(args) -> RunConfig:
+    return _replacement_configs(_base_config(args), "radius_um", (500.0,))[0]
 
 
 def _configs(args) -> list[RunConfig]:
@@ -508,22 +522,24 @@ def _run_series(profiles, args) -> list[RunRecord]:
     generated = getattr(args, "profiles", None) is None
     base = _base_config(args)
     for width, supplied in profiles:
-        width_configs = base_set
+        width_configs = [*base_set, _radius_config(args)]
         smooth_width = width in {0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4}
         if not smooth_width:
-            width_configs = base_set
-        elif width != 0.05:
-            width_configs = base_set + [
-                config
-                for config in check_configs
-                if config.field_points == 20000
-                or config.rip_nodes == 65
-                or (config.samples_per_feature == 128 and config.max_samples == 32768)
-            ]
+            width_configs = [*base_set, _radius_config(args)]
         else:
-            width_configs = base_set + check_configs
+            width_configs = [*base_set, _radius_config(args), *check_configs]
+            if getattr(args, "small_width_grid", False) and width == 0.05:
+                width_configs.extend(
+                    _replacement_configs(
+                        base, "field_points", (250, 500)
+                    )
+                )
         base_record = None
+        unique_configs = []
         for config in width_configs:
+            if config not in unique_configs:
+                unique_configs.append(config)
+        for config in unique_configs:
             run_profile = supplied
             if generated and config.rip_nodes != base.rip_nodes:
                 run_profile = build_width_sweep(
@@ -547,6 +563,25 @@ def _run_series(profiles, args) -> list[RunRecord]:
             records.append(record)
             if config == base:
                 base_record = record
+        report_record = next(
+            (
+                record
+                for record in records[-len(unique_configs):]
+                if record.config == base
+            ),
+            None,
+        )
+        if report_record is None:
+            raise RuntimeError(f"no report configuration for width {width:g}")
+        for config in unique_configs:
+            if (
+                config.rip_nodes != base.rip_nodes
+                and not any(
+                    record.config == config
+                    for record in records[-len(unique_configs) :]
+                )
+            ):
+                raise RuntimeError(f"missing RIP configuration for width {width:g}")
     return records
 
 
@@ -712,6 +747,7 @@ def _mode_rows(records: list[RunRecord]) -> list[list[object]]:
         for mode in record.analysis.modes:
             rows.append(
                 [
+                    _config_id_for(record.width, record.config),
                     record.width,
                     record.config.radius_um,
                     mode.label,
@@ -773,61 +809,69 @@ def _failure_rows(records: list[RunRecord], args) -> list[list[object]]:
 
 
 def _tail_rows(records: list[RunRecord], args) -> list[list[object]]:
-    rows = []
+    """Audit each profile/radius on a sequence of dense control grids."""
+    rows: list[list[object]] = []
     base = _base_config(args)
-    eligible = {
-        base,
-        RunConfig(
-            base.radius_um,
-            base.field_points,
-            base.samples_per_feature,
-            base.min_samples,
-            base.max_samples,
-            base.rip_nodes,
-            base.scan_points,
-            base.effective_index_tolerance,
-            base.max_angular_order,
-        ),
-        RunConfig(
-            500.0,
-            base.field_points,
-            base.samples_per_feature,
-            base.min_samples,
-            base.max_samples,
-            base.rip_nodes,
-            base.scan_points,
-            base.effective_index_tolerance,
-            base.max_angular_order,
-        ),
-    }
+    eligible = {base, _radius_config(args)}
+    grids = (20000, 40000, 80000, 160000)
     for record in records:
         if record.config not in eligible or record.metrics is None:
             continue
-        if record.config.radius_um not in {300.0, 500.0}:
+        mode = next(
+            (item for item in record.analysis.modes if item.label == "LP11"),
+            None,
+        )
+        if mode is None:
             continue
-        mode = next(item for item in record.analysis.modes if item.label == "LP11")
         _, outer = _transition_edges(record.width, args.core_radius_um)
-        audit = tail_audit(
-            record.profile,
-            mode,
-            max_radius=record.config.radius_um * 1e-6,
-            core_radius=args.core_radius_um * 1e-6,
-            transition_outer_radius=outer * 1e-6,
-            control_grid_points=20000,
-        )
-        rows.append(
-            [
-                record.width,
-                record.config.radius_um,
-                audit["rho_report"],
-                audit["rho_dense"],
-                audit["relative_rho_change"],
-                audit["tail_energy_fraction"],
-                audit["control_grid_points"],
-                audit["audit_n_eff"],
-                audit["state"],
-            ]
-        )
+        series_id = f"w{record.width:.3f}-r{record.config.radius_um:g}-tail"
+        previous_rho = None
+        convergence_step = None
+        for step_index, points in enumerate(grids):
+            audit = tail_audit(
+                record.profile,
+                mode,
+                max_radius=record.config.radius_um * 1e-6,
+                core_radius=args.core_radius_um * 1e-6,
+                transition_outer_radius=outer * 1e-6,
+                control_grid_points=points,
+            )
+            rho_dense = float(audit["rho_dense"])
+            consecutive = (
+                None
+                if previous_rho is None
+                else abs(rho_dense - previous_rho) / abs(previous_rho)
+            )
+            boundary_ok = float(audit["boundary_field_fraction"]) <= 1e-4
+            report_vs_dense = float(audit["relative_rho_change"])
+            step_passes = bool(
+                report_vs_dense <= args.comparison_tolerance
+                and (consecutive is None or consecutive <= args.comparison_tolerance)
+                and boundary_ok
+            )
+            if step_passes and convergence_step is None:
+                convergence_step = step_index
+            state = "within_threshold" if step_passes else "not_within_threshold"
+            rows.append(
+                [
+                    series_id,
+                    step_index,
+                    record.width,
+                    record.config.radius_um,
+                    audit["rho_report"],
+                    rho_dense,
+                    audit["relative_rho_change"],
+                    audit["boundary_field_fraction"],
+                    audit["tail_rho_contribution"],
+                    audit["tail_energy_fraction"],
+                    points,
+                    audit["audit_n_eff"],
+                    convergence_step,
+                    consecutive,
+                    state,
+                ]
+            )
+            previous_rho = rho_dense
     return rows
 
 
@@ -874,63 +918,86 @@ def _comparisons(records: list[RunRecord]) -> list[Comparison]:
 
 
 def _design_comparisons(records: list[RunRecord], args) -> list[Comparison]:
-    """Pair each result with the same-width baseline for requested checks."""
+    """Pair consecutive configurations in each independent one-variable series."""
     grouped: dict[float, list[RunRecord]] = {}
     for record in records:
         grouped.setdefault(record.width, []).append(record)
-    checks = []
     base = _base_config(args)
+    checks = []
     if getattr(args, "radius_compare", False):
-        checks.append(("radius_um", "radius_um", args.max_radius_um))
+        checks.append("radius_um")
     if getattr(args, "field_grid", False):
-        checks.append(("field_points", "field_points", args.field_points))
+        checks.append("field_points")
+    if getattr(args, "small_width_grid", False):
+        checks.append("small_width_field")
     if getattr(args, "integration_grid", False):
-        checks.append(("integration_grid", "integration_grid", None))
+        checks.append("integration_grid")
     if getattr(args, "rip_grid", False):
-        checks.append(("rip_nodes", "rip_nodes", args.rip_nodes))
-    comparisons = []
+        checks.append("rip_nodes")
+    comparisons: list[Comparison] = []
     for width, group in grouped.items():
-        baseline = group[0]
-        for kind, field, values in checks:
-            for candidate in group[1:]:
-                if kind == "integration_grid":
-                    match = (
-                        (candidate.config.samples_per_feature,
-                         candidate.config.max_samples)
-                        != (base.samples_per_feature, base.max_samples)
-                    )
+        for kind in checks:
+            if kind == "radius_um":
+                series = sorted(group, key=lambda record: record.config.radius_um)
+                changed = {"radius_um"}
+            elif kind in {"field_points", "small_width_field"}:
+                series = sorted(group, key=lambda record: record.config.field_points)
+                if kind == "small_width_field":
+                    if width != 0.05:
+                        continue
+                    series = [
+                        record
+                        for record in series
+                        if record.config.field_points in {250, 500, 1000, 2000, 4000, 8000}
+                    ]
                 else:
-                    base_value = getattr(base, field)
-                    candidate_value = getattr(candidate.config, field)
-                    match = candidate_value != base_value
-                same_other_fields = all(
-                    getattr(candidate.config, name) == getattr(base, name)
-                    for name in candidate.config.__dataclass_fields__
-                    if name != field
-                    and not (
-                        kind == "integration_grid"
-                        and name in {"samples_per_feature", "max_samples"}
-                    )
+                    series = [
+                        record
+                        for record in series
+                        if record.config.field_points in set(args.field_points)
+                    ]
+                changed = {"field_points"}
+            elif kind == "integration_grid":
+                series = sorted(
+                    group,
+                    key=lambda record: (
+                        record.config.samples_per_feature,
+                        record.config.max_samples,
+                    ),
                 )
-                if match and same_other_fields:
-                    comparisons.append(Comparison(kind, width, baseline, candidate))
-    unique = []
-    seen = set()
-    for comparison in comparisons:
-        key = (comparison.kind, comparison.width, comparison.candidate.config)
-        if key not in seen:
-            seen.add(key)
-            unique.append(comparison)
-    return unique
-
+                changed = {"samples_per_feature", "max_samples"}
+            else:
+                series = sorted(group, key=lambda record: record.config.rip_nodes)
+                changed = {"rip_nodes"}
+            series = [
+                record
+                for record in series
+                if all(
+                    getattr(record.config, name) == getattr(base, name)
+                    for name in record.config.__dataclass_fields__
+                    if name not in changed
+                )
+            ]
+            unique_series = []
+            seen = set()
+            for record in series:
+                if record.config not in seen:
+                    seen.add(record.config)
+                    unique_series.append(record)
+            for step_index, (previous, current) in enumerate(
+                zip(unique_series, unique_series[1:])
+            ):
+                comparison_kind = (
+                    "small_width_field"
+                    if kind == "small_width_field"
+                    else kind
+                )
+                comparisons.append(
+                    Comparison(comparison_kind, width, previous, current, step_index)
+                )
+    return comparisons
 
 def _comparison_label(comparison: Comparison) -> str:
-    if (
-        comparison.kind == "field_points"
-        and comparison.width == 0.05
-        and comparison.candidate.config.field_points in {1000, 4000}
-    ):
-        return "small_width_field"
     return comparison.kind
 
 
@@ -1000,7 +1067,7 @@ def _comparison_rows(records: list[RunRecord], args) -> list[list[object]]:
         elif comparison.kind == "radius_um":
             baseline_value = baseline.config.radius_um
             candidate_value = candidate.config.radius_um
-        elif _comparison_label(comparison) in {"field_points", "small_width_field"}:
+        elif comparison.kind in {"field_points", "small_width_field"}:
             baseline_value = baseline.config.field_points
             candidate_value = candidate.config.field_points
         else:
@@ -1025,15 +1092,24 @@ def _comparison_rows(records: list[RunRecord], args) -> list[list[object]]:
             state = "within_threshold"
         else:
             state = "above_threshold"
+        label = _comparison_label(comparison)
+        series_id = f"w{comparison.width:.3f}-{comparison.kind}"
+        step_index = comparison.step_index
         rows.append(
             [
-                _comparison_label(comparison),
+                label,
+                series_id,
+                step_index,
                 comparison.width,
                 _config_id_for(comparison.width, baseline.config),
                 _config_id_for(comparison.width, candidate.config),
                 "samples_per_feature|min_samples|max_samples"
                 if comparison.kind == "integration_grid"
-                else _comparison_label(comparison),
+                else (
+                    "field_points"
+                    if comparison.kind == "small_width_field"
+                    else comparison.kind
+                ),
                 baseline_value,
                 candidate_value,
                 both,
@@ -1045,7 +1121,13 @@ def _comparison_rows(records: list[RunRecord], args) -> list[list[object]]:
                 relative_neff,
                 baseline.analysis.integration_grid_points,
                 candidate.analysis.integration_grid_points,
+                baseline.config.field_points,
+                candidate.config.field_points,
+                baseline.config.rip_nodes,
+                candidate.config.rip_nodes,
                 threshold,
+                relative_rho,
+                step_index,
                 state,
             ]
         )
@@ -1253,9 +1335,9 @@ def _write_contract_tables(records: list[RunRecord], args) -> tuple[list[list[ob
     _atomic_write_csv(
         args.output / "modes.csv",
         [
-            "width_over_core", "radius_um", "mode", "angular_order",
-            "radial_order", "effective_index", "confinement_fraction",
-            "radial_zero_count", "warnings",
+            "config_id", "width_over_core", "radius_um", "mode",
+            "angular_order", "radial_order", "effective_index",
+            "confinement_fraction", "radial_zero_count", "warnings",
         ],
         _mode_rows(records),
     )
@@ -1268,13 +1350,15 @@ def _write_contract_tables(records: list[RunRecord], args) -> tuple[list[list[ob
     _atomic_write_csv(
         args.output / "comparisons.csv",
         [
-            "comparison", "width_over_core", "config_id_baseline",
-            "config_id_candidate", "parameter", "baseline_value",
-            "candidate_value", "both_exactly_two_mode", "rho_baseline",
-            "rho_candidate", "relative_rho_change", "n_eff_baseline",
-            "n_eff_candidate", "relative_n_eff_change",
+            "comparison", "series_id", "step_index", "width_over_core",
+            "config_id_baseline", "config_id_candidate", "parameter",
+            "baseline_value", "candidate_value", "both_exactly_two_mode",
+            "rho_baseline", "rho_candidate", "relative_rho_change",
+            "n_eff_baseline", "n_eff_candidate", "relative_n_eff_change",
             "integration_points_baseline", "integration_points_candidate",
-            "threshold", "state",
+            "field_points_baseline", "field_points_candidate",
+            "rip_nodes_baseline", "rip_nodes_candidate", "threshold",
+            "consecutive_change", "convergence_step", "state",
         ],
         comparisons,
     )
@@ -1282,9 +1366,11 @@ def _write_contract_tables(records: list[RunRecord], args) -> tuple[list[list[ob
     _atomic_write_csv(
         args.output / "tail_audit.csv",
         [
-            "width_over_core", "radius_um", "rho_report", "rho_dense",
-            "relative_rho_change", "tail_energy_fraction",
-            "control_grid_points", "audit_n_eff", "state",
+            "series_id", "step_index", "width_over_core", "radius_um",
+            "rho_report", "rho_dense", "relative_rho_change",
+            "boundary_field_fraction", "tail_rho_contribution",
+            "tail_energy_fraction", "control_grid_points", "audit_n_eff",
+            "convergence_step", "consecutive_change", "state",
         ],
         tail_rows,
     )
@@ -1295,12 +1381,12 @@ def _write_contract_tables(records: list[RunRecord], args) -> tuple[list[list[ob
         and getattr(args, "rip_grid", False)
         and getattr(args, "small_width_grid", False)
     ):
-        if len(records) != 50:
-            raise RuntimeError(f"full protocol requires 50 metric rows, found {len(records)}")
-        if len(comparisons) != 38:
-            raise RuntimeError(f"full protocol requires 38 comparisons, found {len(comparisons)}")
-        if len(tail_rows) != 24:
-            raise RuntimeError(f"full protocol requires 24 tail audits, found {len(tail_rows)}")
+        if len(records) != 114:
+            raise RuntimeError(f"full protocol requires 114 metric rows, found {len(records)}")
+        if len(comparisons) != 105:
+            raise RuntimeError(f"full protocol requires 105 comparisons, found {len(comparisons)}")
+        if len(tail_rows) != 96:
+            raise RuntimeError(f"full protocol requires 96 tail-audit rows, found {len(tail_rows)}")
     return metrics_rows, comparisons
 
 
@@ -1414,6 +1500,10 @@ def _write_reproducibility(output: Path, args, records: list[RunRecord]) -> None
 
     code_revision = ["path", str(root), "python", sys.executable]
     try:
+        from fiber_modes import __file__ as package_file
+    except ImportError:
+        package_file = "unavailable"
+    try:
         import subprocess
 
         commit = subprocess.run(
@@ -1424,7 +1514,9 @@ def _write_reproducibility(output: Path, args, records: list[RunRecord]) -> None
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         commit = "unavailable"
-    code_revision.extend(["commit", commit])
+    code_revision.extend(
+        ["commit", commit, "fiber_modes.__file__", str(package_file)]
+    )
     (target / "code-revision.txt").write_text(
         "\n".join(code_revision) + "\n", encoding="utf-8"
     )
@@ -1484,14 +1576,32 @@ def _write_reproducibility(output: Path, args, records: list[RunRecord]) -> None
     )
 
 
+def _copy_run_evidence(output: Path, args) -> None:
+    """Place the selected planning point and test log beside the run artifacts."""
+    planning_source = getattr(args, "planning_dir", None)
+    if planning_source is not None:
+        planning_source = Path(planning_source)
+        for name in ("search.csv", "selection.csv", "point.md"):
+            source = planning_source / name
+            if not source.is_file():
+                raise FileNotFoundError(f"planning evidence is missing: {source}")
+        target = output / "planning" / "working-point"
+        target.mkdir(parents=True, exist_ok=True)
+        for name in ("search.csv", "selection.csv", "point.md"):
+            shutil.copy2(planning_source / name, target / name)
+    test_log = getattr(args, "test_evidence", None)
+    if test_log is not None and Path(test_log).is_file():
+        shutil.copy2(Path(test_log), output / "unit-tests.log")
+
+
+def _canonical_location_ok(root: Path, output: Path) -> bool:
+    """The recorded protocol requires code and artifacts below Test1116."""
+    required = Path("/home/coastal/Projects/Test1116")
+    return root.resolve() == required.resolve() and required.resolve() in output.resolve().parents
+
+
 def _validate_contract_tables(output: Path, args) -> None:
     """Reject incomplete full-protocol output and inconsistent key fields."""
-    expected_rows = {
-        "profiles.csv": 12,
-        "metrics.csv": 50,
-        "tail_audit.csv": 24,
-        "comparisons.csv": 38,
-    }
     expected_headers = {
         "profiles.csv": [
             "width_over_core", "core_radius_um", "core_index",
@@ -1509,30 +1619,30 @@ def _validate_contract_tables(output: Path, args) -> None:
             "confinement_fraction", "failure_codes", "error",
         ],
         "tail_audit.csv": [
-            "width_over_core", "radius_um", "rho_report", "rho_dense",
-            "relative_rho_change", "tail_energy_fraction",
-            "control_grid_points", "audit_n_eff", "state",
+            "series_id", "step_index", "width_over_core", "radius_um",
+            "rho_report", "rho_dense", "relative_rho_change",
+            "boundary_field_fraction", "tail_rho_contribution",
+            "tail_energy_fraction", "control_grid_points", "audit_n_eff",
+            "convergence_step", "consecutive_change", "state",
         ],
         "comparisons.csv": [
-            "comparison", "width_over_core", "config_id_baseline",
-            "config_id_candidate", "parameter", "baseline_value",
-            "candidate_value", "both_exactly_two_mode", "rho_baseline",
-            "rho_candidate", "relative_rho_change", "n_eff_baseline",
-            "n_eff_candidate", "relative_n_eff_change",
+            "comparison", "series_id", "step_index", "width_over_core",
+            "config_id_baseline", "config_id_candidate", "parameter",
+            "baseline_value", "candidate_value", "both_exactly_two_mode",
+            "rho_baseline", "rho_candidate", "relative_rho_change",
+            "n_eff_baseline", "n_eff_candidate", "relative_n_eff_change",
             "integration_points_baseline", "integration_points_candidate",
-            "threshold", "state",
+            "field_points_baseline", "field_points_candidate",
+            "rip_nodes_baseline", "rip_nodes_candidate", "threshold",
+            "consecutive_change", "convergence_step", "state",
         ],
     }
-    for filename, rows in expected_rows.items():
+    for filename, header in expected_headers.items():
         path = output / filename
         with path.open(newline="", encoding="utf-8") as handle:
-            reader = csv.reader(handle)
-            header = next(reader, [])
-            records = list(reader)
-        if header != expected_headers[filename]:
+            actual = next(csv.reader(handle), [])
+        if actual != header:
             raise RuntimeError(f"{filename}: schema differs from the recorded contract")
-        if len(records) != rows:
-            raise RuntimeError(f"{filename}: expected {rows} rows, found {len(records)}")
 
     with (output / "metrics.csv").open(newline="", encoding="utf-8") as handle:
         metric_rows = list(csv.DictReader(handle))
@@ -1557,6 +1667,46 @@ def _validate_contract_tables(output: Path, args) -> None:
     config_ids = {row["config_id"] for row in config_rows}
     if any(config_id not in config_ids for _, _, config_id in profile_ids):
         raise RuntimeError("metrics.csv and config_used.csv do not share config_id")
+    with (output / "modes.csv").open(newline="", encoding="utf-8") as handle:
+        mode_rows = list(csv.DictReader(handle))
+    if not mode_rows or any(row.get("config_id") not in config_ids for row in mode_rows):
+        raise RuntimeError("modes.csv and config_used.csv do not share config_id")
+
+    with (output / "comparisons.csv").open(newline="", encoding="utf-8") as handle:
+        comparison_rows = list(csv.DictReader(handle))
+    with (output / "tail_audit.csv").open(newline="", encoding="utf-8") as handle:
+        tail_rows = list(csv.DictReader(handle))
+    if _expected_full_protocol(args):
+        expected_kinds = {
+            "radius_um": (12, 12),
+            "field_points": (8, 48),
+            "small_width_field": (1, 5),
+            "integration_grid": (8, 8),
+            "rip_nodes": (8, 32),
+        }
+        for kind, (series_count, pair_count) in expected_kinds.items():
+            matching = [row for row in comparison_rows if row["comparison"] == kind]
+            if len(matching) != pair_count:
+                raise RuntimeError(
+                    f"comparisons.csv: expected {pair_count} {kind} rows, found {len(matching)}"
+                )
+            if len({row["series_id"] for row in matching}) != series_count:
+                raise RuntimeError(f"comparisons.csv: expected {series_count} {kind} series")
+        expected_comparisons = sum(pair for _, pair in expected_kinds.values())
+        if len(comparison_rows) != expected_comparisons:
+            raise RuntimeError(
+                f"comparisons.csv: expected {expected_comparisons} rows, found {len(comparison_rows)}"
+            )
+        if len({row["series_id"] for row in tail_rows}) != 24:
+            raise RuntimeError("tail_audit.csv: expected 24 profile/radius series")
+        for series_id in {row["series_id"] for row in tail_rows}:
+            steps = [row for row in tail_rows if row["series_id"] == series_id]
+            if {int(row["step_index"]) for row in steps} != set(range(4)):
+                raise RuntimeError(f"tail_audit.csv: invalid steps in {series_id}")
+            if any(row["state"] != "within_threshold" for row in steps):
+                raise RuntimeError(
+                    f"tail_audit.csv: {series_id} is not convergent at every step"
+                )
 
 
 def _csv_rows(path: Path) -> list[dict[str, str]]:
@@ -1629,17 +1779,24 @@ def _acceptance_rows(args) -> tuple[list[list[str]], Path | str]:
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         current_commit = "unavailable"
+    canonical_location_ok = _canonical_location_ok(root, run_root)
     revision_ok = bool(
-        len(revision_content) >= 6
+        canonical_location_ok
+        and
+        len(revision_content) >= 8
         and revision_content[0] == "path"
         and revision_content[1] == str(root)
         and revision_content[2] == "python"
         and revision_content[4:6] == ["commit", current_commit]
+        and revision_content[6] == "fiber_modes.__file__"
+        and revision_content[7].startswith(str(root) + "/")
     )
     metrics = rows("metrics.csv")
     profiles = rows("profiles.csv")
     comparisons = rows("comparisons.csv")
     tail = rows("tail_audit.csv")
+    mode_rows = rows("modes.csv")
+    config_ids = {row.get("config_id") for row in rows("config_used.csv")}
     planning_root = getattr(args, "planning_dir", None)
     planning_root = (
         Path(planning_root)
@@ -1663,7 +1820,7 @@ def _acceptance_rows(args) -> tuple[list[list[str]], Path | str]:
         row
         for row in metrics
         if row.get("radius_um") == "300.0"
-        and row.get("field_points") == "2000"
+        and row.get("field_points") == str(args.base_field_points)
         and row.get("samples_per_feature") == "64"
         and row.get("max_samples") == "16384"
         and row.get("rip_nodes") == "4"
@@ -1703,15 +1860,15 @@ def _acceptance_rows(args) -> tuple[list[list[str]], Path | str]:
         and row.get("state") == "within_threshold"
         for row in table
     )
-    field_pairs_ok = (
-        len(field_pairs) == 8
+    field_pairs_present = (
+        len(field_pairs) == 48
         and {row.get("width_over_core") for row in field_pairs} == smooth_widths
         and all(
             row.get("baseline_value") != row.get("candidate_value")
             for row in field_pairs
         )
-        and threshold_states(field_pairs)
     )
+    field_pairs_ok = field_pairs_present and threshold_states(field_pairs)
     integration_pairs_ok = (
         len(integration_pairs) == 8
         and {row.get("width_over_core") for row in integration_pairs} == smooth_widths
@@ -1722,7 +1879,7 @@ def _acceptance_rows(args) -> tuple[list[list[str]], Path | str]:
         and threshold_states(integration_pairs)
     )
     rip_pairs_ok = (
-        len(rip_pairs) == 8
+        len(rip_pairs) == 32
         and {row.get("width_over_core") for row in rip_pairs} == smooth_widths
         and all(
             row.get("baseline_value") != row.get("candidate_value")
@@ -1730,15 +1887,19 @@ def _acceptance_rows(args) -> tuple[list[list[str]], Path | str]:
         )
         and threshold_states(rip_pairs)
     )
-    small_pairs_ok = (
-        len(small_pairs) == 2
+    small_pairs_present = (
+        len(small_pairs) == 5
         and {row.get("width_over_core") for row in small_pairs} == {"0.05"}
+        and [row.get("baseline_value") for row in small_pairs]
+        == ["250", "500", "1000", "2000", "4000"]
+        and [row.get("candidate_value") for row in small_pairs]
+        == ["500", "1000", "2000", "4000", "8000"]
         and all(
-            row.get("baseline_value") != row.get("candidate_value")
+            row.get("both_exactly_two_mode", "").lower() == "true"
             for row in small_pairs
         )
-        and threshold_states(small_pairs)
     )
+    small_pairs_ok = small_pairs_present and threshold_states(small_pairs)
     radius_pairs_ok = len(radius_pairs) == 12 and threshold_states(radius_pairs)
     pairs_ok = (
         radius_pairs_ok
@@ -1752,8 +1913,18 @@ def _acceptance_rows(args) -> tuple[list[list[str]], Path | str]:
         != row.get("integration_points_candidate")
         for row in integration_pairs
     ) and bool(integration_pairs)
-    tail_ok = len(tail) == 24 and all(
-        row.get("state") == "within_threshold" for row in tail
+    tail_series: dict[str, list[dict[str, str]]] = {}
+    for row in tail:
+        tail_series.setdefault(row.get("series_id", ""), []).append(row)
+    tail_ok = (
+        len(tail) == 96
+        and len(tail_series) == 24
+        and all(
+            steps
+            and {row.get("step_index") for row in steps} == {"0", "1", "2", "3"}
+            and all(row.get("state") == "within_threshold" for row in steps)
+            for steps in tail_series.values()
+        )
     )
     profiles_ok = len(profiles) == 12 and len(
         {row.get("sha256") for row in profiles}
@@ -1766,8 +1937,15 @@ def _acceptance_rows(args) -> tuple[list[list[str]], Path | str]:
         and row.get("rip_nodes") == "4"
         for row in profiles
     )
-    failures_path = existing("failures.csv")
-    failures_ok = failures_path is not None and main_ok
+    # An empty diagnostic table is valid when every planned profile is admissible.
+    failures_path = run_root / "failures.csv"
+    failures_ok = failures_path.is_file() and main_ok
+    modes_linked = bool(mode_rows) and all(
+        row.get("config_id") in config_ids for row in mode_rows
+    )
+    evidence_ok = require("unit-tests.log") and require(
+        "planning/working-point/search.csv"
+    ) and require("planning/working-point/selection.csv")
     plots = [
         run_root / name
         for name in ("rho_vs_width.png", "lp11_fields.png", "lp11_profile_panels.png")
@@ -1788,19 +1966,44 @@ def _acceptance_rows(args) -> tuple[list[list[str]], Path | str]:
         12: (profile_parameters_ok, "profiles.csv: 12 recorded profiles"),
         13: (profile_parameters_ok, "profiles.csv: 12 unique SHA-256 values"),
         14: (test_passed, f"{test_command}; analytic metric test"),
-        15: (tail_ok, "tail_audit.csv: 24 within-threshold rows"),
+        15: (tail_ok, "tail_audit.csv: 24 convergent boundary series"),
         16: (radius_pairs_ok, "comparisons.csv: 12 radius pairs"),
         17: (field_pairs_ok and integration_pairs_ok and rip_pairs_ok, "comparisons.csv: three separate grid series"),
         18: (integration_lengths_ok, "comparisons.csv: distinct actual integration lengths"),
-        19: (small_pairs_ok, "comparisons.csv: two small-width pairs"),
-        20: (require("metrics.csv") and require("profiles.csv"), "metrics.csv and profiles.csv"),
-        21: (bool(metrics) and all(len(row) == 24 for row in metrics), "metrics.csv has required schema"),
-        22: (len(profiles) == 12 and len(metrics) == 50 and len(tail) == 24 and len(comparisons) == 38, "contract row counts"),
+        19: (small_pairs_ok, "comparisons.csv: five small-width transitions"),
+        20: (
+            canonical_location_ok
+            and
+            require("metrics.csv")
+            and require("profiles.csv")
+            and evidence_ok,
+            "metrics.csv, profiles.csv, unit-tests.log, and planning evidence",
+        ),
+        21: (
+            bool(metrics)
+            and all(len(row) == 24 for row in metrics)
+            and modes_linked,
+            "metrics.csv schema and modes.csv config_id linkage",
+        ),
+        22: (
+            len(profiles) == 12
+            and len(metrics) == 114
+            and len(tail) == 96
+            and len(comparisons) == 105
+            and all(
+                len(steps) == 4
+                for steps in tail_series.values()
+            ),
+            "contract row counts and complete four-step tail audit",
+        ),
         23: (failures_ok, "failures.csv present with valid main results"),
         24: (plots_ok, "three nonempty figures"),
         25: (test_passed, f"{test_command}; nonempty-output refusal test"),
         26: (test_passed, f"{test_command}; {test_evidence or 'missing test log'}"),
-        27: (main_ok and pairs_ok and tail_ok, "full series and checks"),
+        27: (
+            main_ok and pairs_ok and tail_ok and radius_pairs_ok,
+            "full series: 12 radius pairs at 1% and 93 grid pairs at 0.1%",
+        ),
     }
     checks = dict(preliminary_checks)
     checks[28] = (
@@ -1829,10 +2032,12 @@ def _two_mode_search(args) -> int:
     field_points = int(scalar("field_points"))
     samples_per_feature = int(scalar("samples_per_feature"))
     max_samples = int(scalar("max_samples"))
-    candidates = [
+    # The 1064 nm pair is the fixed priority point. Other candidates remain
+    # recorded diagnostics and cannot displace it in the ordered registry.
+    candidates = [(1.444, 1064.0)] + [
         (cladding, wavelength)
         for cladding in (1.444,)
-        for wavelength in (1000.0, 1020.0, 1040.0, 1064.0, 1080.0, 1100.0)
+        for wavelength in (1000.0, 1020.0, 1040.0, 1080.0, 1100.0)
     ] + [
         (cladding, 1064.0)
         for cladding in (1.440, 1.442)
@@ -1962,7 +2167,8 @@ def _two_mode_search(args) -> int:
         "# Two-mode point search\n\n"
         f"Selected point: {selected_text}.\n\n"
         "A point is selected only when the guided set is exactly LP01 and LP11, "
-        "the search is complete, and no solver warning is present.\n",
+        "the search is complete, and no solver warning is present. The 1064 nm "
+        "pair is checked first and has priority in this fixed candidate list.\n",
         encoding="utf-8",
     )
     return 0 if selected else 1
@@ -2069,6 +2275,7 @@ def main(argv: list[str] | None = None) -> int:
         _write_profile_only(records, args)
         _validate_contract_tables(args.output, args)
         _write_reproducibility(args.output, args, records)
+        _copy_run_evidence(args.output, args)
         acceptance_dir = args.output / "reproducibility"
         acceptance_rows, test_reference = _acceptance_rows(args)
         test_requirements = {"4", "6", "8", "9", "14", "25", "26"}

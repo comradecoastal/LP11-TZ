@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +34,7 @@ from fiber_modes import (
     plot_mode,
     plot_radial_profile,
     solve_lp_modes,
+    report_radius_grid,
     tail_audit,
     read_profile_metadata,
     write_profile,
@@ -142,6 +144,71 @@ class ProfileTests(unittest.TestCase):
 
 
 class LP11MetricTests(unittest.TestCase):
+    def test_report_grid_resolves_core_and_tail(self):
+        radius = report_radius_grid(
+            300e-6,
+            250,
+            profile_end_radius=10e-6,
+        )
+        self.assertEqual(radius.size, 251)
+        self.assertAlmostEqual(radius[0], 1e-10)
+        self.assertAlmostEqual(radius[-1], 300e-6)
+        core_nodes = radius[(radius >= 1e-10) & (radius <= 6e-6)]
+        self.assertEqual(core_nodes.size, 175)
+        tail_nodes = radius[(radius >= 6e-6) & (radius < 50e-6)]
+        self.assertEqual(tail_nodes.size, 75)
+        self.assertTrue(np.all(np.diff(radius) > 0))
+        self.assertTrue(np.all(np.diff(tail_nodes) > 0))
+        self.assertGreater(np.diff(tail_nodes)[-1], np.diff(tail_nodes)[0])
+
+    def test_saved_field_rho_is_stable_down_to_250_nodes(self):
+        profile = graded_profile(
+            0.05,
+            core_radius=4.1e-6,
+            core_index=1.450,
+            cladding_index=1.444,
+            transition_nodes=4,
+            profile_end_radius=10e-6,
+        )
+        reference_radius = np.linspace(1e-8, 50e-6, 200000)
+        from fiber_modes.solver import _Context, _mode_field
+
+        context = _Context(
+            profile,
+            1064e-9,
+            2 * math.pi / 1064e-9,
+            profile.cladding_index,
+        )
+        analysis = analyze(
+            profile,
+            FiberParameters((1064e-9,), 300e-6),
+            options=SolverOptions(scan_points=240, field_points=8000),
+        )
+        mode = next(item for item in analysis.modes if item.label == "LP11")
+        reference_field = _mode_field(
+            mode.effective_index,
+            mode.angular_order,
+            context,
+            reference_radius,
+        )
+        reference_rho = normalized_rms_radius(
+            reference_radius,
+            reference_field,
+            4.1e-6,
+        )[0]
+        previous_rho = None
+        for points in (250, 500, 1000, 2000, 4000, 8000):
+            result = analyze(
+                profile,
+                FiberParameters((1064e-9,), 300e-6),
+                options=SolverOptions(scan_points=240, field_points=points),
+            )
+            rho = measure_lp11(result, 4.1e-6).rho
+            if previous_rho is not None:
+                self.assertLess(abs(rho - previous_rho) / previous_rho, 1e-3)
+            previous_rho = rho
+        self.assertLess(abs(previous_rho - reference_rho) / reference_rho, 5e-4)
+
     def test_uniform_annulus_has_analytic_rms_radius(self):
         radius = np.linspace(1.0e-6, 3.0e-6, 20001)
         field = np.ones_like(radius)
@@ -149,6 +216,26 @@ class LP11MetricTests(unittest.TestCase):
         expected = np.sqrt((3.0e-6**2 + 1.0e-6**2) / 2) / 2.0e-6
         self.assertAlmostEqual(rho, expected, places=5)
         self.assertAlmostEqual(peak, 0.5, places=6)
+
+    def test_metric_matches_weighted_rms_definition(self):
+        radius = np.linspace(0.0, 1.0, 1001)
+        field = np.exp(-radius / 0.2) + 0.02
+        direct, _ = normalized_rms_radius(radius, field, core_radius=0.5)
+        weight = np.abs(field) ** 2 * radius
+        squared_rho = float(np.trapezoid(weight * radius**2, radius)) / float(
+            np.trapezoid(weight, radius)
+        )
+        self.assertAlmostEqual(direct, math.sqrt(squared_rho) / 0.5, places=10)
+
+    def test_tail_metric_uses_weighted_rms_definition(self):
+        radius = np.linspace(0.0, 1.0, 1001)
+        field = np.exp(-radius / 0.2) + 0.02
+        direct, _ = normalized_rms_radius(radius, field, core_radius=0.5)
+        weight = np.abs(field) ** 2 * radius
+        squared_rho = float(np.trapezoid(weight * radius**2, radius)) / float(
+            np.trapezoid(weight, radius)
+        )
+        self.assertAlmostEqual(direct, math.sqrt(squared_rho) / 0.5, places=10)
 
     def test_metric_rejects_nonfinite_field(self):
         radius = np.array([0.0, 1e-6, 2e-6])
@@ -483,6 +570,13 @@ class AnalyticSolverTests(unittest.TestCase):
         next(mode for mode in wrong_set.modes if mode.label == "LP01").label = "LP21"
         self.assertFalse(wrong_set.admissible_two_mode)
 
+        lp12_set = copy.deepcopy(result)
+        lp12 = next(mode for mode in lp12_set.modes if mode.label == "LP11")
+        lp12.angular_order = 1
+        lp12.radial_order = 2
+        lp12.label = "LP12"
+        self.assertFalse(lp12_set.admissible_two_mode)
+
         incomplete = copy.deepcopy(result)
         incomplete.search_complete = False
         self.assertFalse(incomplete.admissible_two_mode)
@@ -565,11 +659,11 @@ class SweepComparisonTests(unittest.TestCase):
     def args(**overrides):
         values = {
             "max_radius_um": [300.0, 500.0],
-            "field_points": [2000, 20000],
+            "field_points": [64000, 1000, 2000, 4000, 8000, 16000, 32000, 64000],
             "samples_per_feature": [64, 128],
             "max_samples": [16384, 32768],
-            "rip_nodes": [4, 65],
-            "base_field_points": 2000,
+            "rip_nodes": [4, 9, 17, 33, 65],
+            "base_field_points": 64000,
             "base_samples_per_feature": 64,
             "base_max_samples": 16384,
             "base_rip_nodes": 4,
@@ -593,6 +687,8 @@ class SweepComparisonTests(unittest.TestCase):
             "integration_grid": False,
             "rip_grid": False,
             "allow_non_300_base_radius": False,
+            "comparison_tolerance": 0.001,
+            "radius_tolerance": 0.01,
         }
         values.update(overrides)
         return type("Args", (), values)()
@@ -608,9 +704,13 @@ class SweepComparisonTests(unittest.TestCase):
 
     def test_field_and_integration_grids_are_independent(self):
         fields = SWEEP._configs(self.args(field_grid=True))
-        self.assertEqual([config.field_points for config in fields], [2000, 20000])
+        self.assertEqual(
+            [config.field_points for config in fields],
+            [64000, 1000, 2000, 4000, 8000, 16000, 32000],
+        )
         self.assertTrue(all(config.radius_um == 300.0 for config in fields))
         self.assertTrue(all(config.max_samples == 16384 for config in fields))
+        self.assertEqual(fields[0].field_points, 64000)
 
         integrations = SWEEP._configs(self.args(integration_grid=True))
         self.assertEqual(
@@ -620,7 +720,7 @@ class SweepComparisonTests(unittest.TestCase):
             ],
             [(64, 16384), (128, 32768)],
         )
-        self.assertTrue(all(config.field_points == 2000 for config in integrations))
+        self.assertTrue(all(config.field_points == 64000 for config in integrations))
 
     def test_saved_field_length_and_sentinel_are_explicit(self):
         profile = graded_profile(
@@ -692,9 +792,10 @@ class SweepComparisonTests(unittest.TestCase):
 
     def test_multiple_requested_checks_keep_distinct_kinds(self):
         args = self.args(radius_compare=True, field_grid=True)
-        base = SWEEP.RunConfig(300.0, 2000, 64, 512, 16384, 4)
-        radius = SWEEP.RunConfig(500.0, 2000, 64, 512, 16384, 4)
+        base = SWEEP.RunConfig(300.0, 64000, 64, 512, 16384, 4)
         field = SWEEP.RunConfig(300.0, 20000, 64, 512, 16384, 4)
+        radius = SWEEP.RunConfig(500.0, 64000, 64, 512, 16384, 4)
+        args.field_points = [64000, 20000]
 
         def record(config):
             return SWEEP.RunRecord(0.05, config, None, None, None, "")
@@ -733,14 +834,15 @@ class SweepComparisonTests(unittest.TestCase):
         def record(config, metrics):
             return SWEEP.RunRecord(0.05, config, None, analysis, metrics, "")
 
-        base = SWEEP.RunConfig(300.0, 2000, 64, 512, 16384, 4)
+        base = SWEEP.RunConfig(300.0, 64000, 64, 512, 16384, 4)
         field = SWEEP.RunConfig(300.0, 20000, 64, 512, 16384, 4)
-        radius = SWEEP.RunConfig(500.0, 2000, 64, 512, 16384, 4)
+        radius = SWEEP.RunConfig(500.0, 64000, 64, 512, 16384, 4)
         args = self.args(
             field_grid=True,
             radius_compare=True,
             radius_tolerance=0.01,
             comparison_tolerance=0.001,
+            field_points=[64000, 20000],
         )
         rows = SWEEP._comparison_rows([
             record(base, rho_base),
@@ -817,8 +919,8 @@ class SweepComparisonTests(unittest.TestCase):
         finally:
             SWEEP._run_one = original
             SWEEP._reuse_field_grid = original_reuse
-        self.assertEqual(len(records), 50)
-        self.assertEqual(sum(record.width == 0.05 for record in records), 7)
+        self.assertEqual(len(records), 114)
+        self.assertEqual(sum(record.width == 0.05 for record in records), 15)
         self.assertEqual(
             sum(record.width in {0.0, 0.075, 0.125, 0.325} for record in records),
             8,
@@ -831,11 +933,223 @@ class SweepComparisonTests(unittest.TestCase):
             for kind in {"radius_um", "field_points", "integration_grid", "rip_nodes"}
         }
         self.assertEqual(counts["radius_um"], 12)
-        self.assertEqual(counts["field_points"], 10)
+        self.assertEqual(counts["field_points"], 48)
         self.assertEqual(counts["integration_grid"], 8)
-        self.assertEqual(counts["rip_nodes"], 8)
+        self.assertEqual(counts["rip_nodes"], 32)
         labels = [SWEEP._comparison_label(comparison) for comparison in comparisons]
-        self.assertEqual(labels.count("small_width_field"), 2)
+        self.assertEqual(labels.count("small_width_field"), 5)
+
+    def test_grid_series_compares_consecutive_steps(self):
+        base = SWEEP.RunConfig(300.0, 2000, 64, 512, 16384, 4)
+        field_4000 = SWEEP.RunConfig(300.0, 4000, 64, 512, 16384, 4)
+        field_8000 = SWEEP.RunConfig(300.0, 8000, 64, 512, 16384, 4)
+        args = self.args(field_grid=True, field_points=[2000, 4000, 8000])
+
+        def record(config):
+            return SWEEP.RunRecord(0.05, config, None, None, None, "")
+
+        comparisons = SWEEP._design_comparisons(
+            [record(base), record(field_4000), record(field_8000)], args
+        )
+        self.assertEqual(
+            [
+                (item.baseline.config.field_points, item.candidate.config.field_points)
+                for item in comparisons
+            ],
+            [(2000, 4000), (4000, 8000)],
+        )
+
+    def test_tail_audit_records_boundary_steps_without_energy_gate(self):
+        profile = graded_profile(
+            0.2,
+            core_radius=4.1e-6,
+            core_index=1.450,
+            cladding_index=1.444,
+            transition_nodes=4,
+            profile_end_radius=10e-6,
+        )
+        result = analyze(
+            profile,
+            FiberParameters((1064e-9,), 500e-6),
+            options=SolverOptions(scan_points=240, field_points=500),
+        )
+        metrics = measure_lp11(result, 4.1e-6)
+        args = self.args(radius_compare=True)
+        records = [
+            SWEEP.RunRecord(0.2, SWEEP.RunConfig(300.0, 64000, 64, 512, 16384, 4), profile, result, metrics, ""),
+            SWEEP.RunRecord(0.2, SWEEP.RunConfig(500.0, 64000, 64, 512, 16384, 4), profile, result, metrics, ""),
+        ]
+        rows = SWEEP._tail_rows(records, args)
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(
+            {row[0] for row in rows},
+            {"w0.200-r300-tail", "w0.200-r500-tail"},
+        )
+        self.assertTrue(all(math.isfinite(row[8]) for row in rows))
+
+    def test_tail_gate_rejects_nonconverged_base_even_if_later_steps_pass(self):
+        profile = graded_profile(
+            0.2,
+            core_radius=4.1e-6,
+            core_index=1.450,
+            cladding_index=1.444,
+            transition_nodes=4,
+            profile_end_radius=10e-6,
+        )
+        result = analyze(
+            profile,
+            FiberParameters((1064e-9,), 300e-6),
+            options=SolverOptions(scan_points=240, field_points=500),
+        )
+        metrics = measure_lp11(result, 4.1e-6)
+        args = self.args(radius_compare=True)
+        records = [
+            SWEEP.RunRecord(
+                0.2,
+                SWEEP.RunConfig(300.0, 64000, 64, 512, 16384, 4),
+                profile,
+                result,
+                metrics,
+                "",
+            ),
+            SWEEP.RunRecord(
+                0.2,
+                SWEEP.RunConfig(500.0, 64000, 64, 512, 16384, 4),
+                profile,
+                result,
+                metrics,
+                "",
+            ),
+        ]
+        original = SWEEP.tail_audit
+
+        def staged_audit(*audit_args, control_grid_points, **audit_kwargs):
+            audit = original(*audit_args, **audit_kwargs)
+            if control_grid_points == 20000:
+                audit["relative_rho_change"] = 0.01
+                audit["state"] = "not_within_threshold"
+            else:
+                audit["rho_dense"] = float(audit["rho_report"])
+                audit["relative_rho_change"] = 1e-9
+                audit["state"] = "within_threshold"
+            return audit
+
+        SWEEP.tail_audit = staged_audit
+        try:
+            rows = SWEEP._tail_rows(records, args)
+        finally:
+            SWEEP.tail_audit = original
+        by_series: dict[str, list[str]] = {}
+        for row in rows:
+            by_series.setdefault(row[0], []).append(row[-1])
+        for states in by_series.values():
+            self.assertEqual(states[0], "not_within_threshold")
+            self.assertTrue(all(state == "within_threshold" for state in states[1:]))
+
+    def test_full_protocol_comparison_rows_match_artifact_contract(self):
+        args = self.args(
+            radius_compare=True,
+            field_grid=True,
+            integration_grid=True,
+            rip_grid=True,
+            small_width_grid=True,
+        )
+        widths = [0.0, 0.05, 0.075, 0.1, 0.125, 0.15, 0.2, 0.25, 0.3, 0.325, 0.35, 0.4]
+        records = []
+        for width in widths:
+            configs = [SWEEP.RunConfig(300.0, 64000, 64, 512, 16384, 4)]
+            configs.append(SWEEP.RunConfig(500.0, 64000, 64, 512, 16384, 4))
+            if width == 0.05:
+                configs.extend(
+                    [
+                        SWEEP.RunConfig(300.0, 250, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 500, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 1000, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 2000, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 4000, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 8000, 64, 512, 16384, 4),
+                    ]
+                )
+            if width in {0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4}:
+                configs.extend(
+                    [
+                        SWEEP.RunConfig(300.0, 1000, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 2000, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 4000, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 8000, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 16000, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 32000, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 64000, 64, 512, 16384, 4),
+                        SWEEP.RunConfig(300.0, 64000, 128, 512, 32768, 4),
+                        SWEEP.RunConfig(300.0, 64000, 64, 512, 16384, 9),
+                        SWEEP.RunConfig(300.0, 64000, 64, 512, 16384, 17),
+                        SWEEP.RunConfig(300.0, 64000, 64, 512, 16384, 33),
+                        SWEEP.RunConfig(300.0, 64000, 64, 512, 16384, 65),
+                    ]
+                )
+            for config in configs:
+                records.append(SWEEP.RunRecord(width, config, None, None, None, ""))
+        comparisons = SWEEP._design_comparisons(records, args)
+        counts = Counter(item.kind for item in comparisons)
+        labels = Counter(SWEEP._comparison_label(item) for item in comparisons)
+        self.assertEqual(sum(counts.values()), 105)
+        self.assertEqual(counts["radius_um"], 12)
+        self.assertEqual(counts["field_points"], 48)
+        self.assertEqual(counts["integration_grid"], 8)
+        self.assertEqual(counts["rip_nodes"], 32)
+        self.assertEqual(labels["small_width_field"], 5)
+
+    def test_1064_point_is_selected_first(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.args(
+                output=Path(directory),
+                wavelengths_nm=[1000.0, 1064.0],
+                cladding_indices=[1.440, 1.444],
+                width_over_core=0.2,
+                core_index=1.450,
+                core_radius_um=4.1,
+                profile_end_um=10.0,
+                max_radius_um=300.0,
+                scan_points=16,
+                min_samples=64,
+                max_samples=128,
+                field_points=40,
+                samples_per_feature=8,
+                rip_nodes=4,
+            )
+            SWEEP._two_mode_search(args)
+            with (Path(directory) / "selection.csv").open(newline="", encoding="utf-8") as handle:
+                selected = next(csv.DictReader(handle))
+        self.assertEqual(selected["selected_wavelength_nm"], "1064.0")
+        self.assertEqual(selected["selected_cladding_index"], "1.444")
+
+    def test_small_width_series_records_lower_grid_steps(self):
+        base = SWEEP.RunConfig(300.0, 2000, 64, 512, 16384, 4)
+        configs = [
+            base,
+            SWEEP.RunConfig(300.0, 1000, 64, 512, 16384, 4),
+            SWEEP.RunConfig(300.0, 500, 64, 512, 16384, 4),
+            SWEEP.RunConfig(300.0, 250, 64, 512, 16384, 4),
+        ]
+        args = self.args(
+            field_grid=False,
+            small_width_grid=True,
+            field_points=[2000, 1000, 500, 250],
+        )
+
+        def record(config):
+            return SWEEP.RunRecord(0.05, config, None, None, None, "")
+
+        comparisons = SWEEP._design_comparisons(
+            [record(config) for config in configs], args
+        )
+        self.assertEqual(
+            [SWEEP._comparison_label(item) for item in comparisons],
+            ["small_width_field"] * 3,
+        )
+        self.assertEqual([item.baseline.config.field_points for item in comparisons], [250, 500, 1000])
+        self.assertEqual([item.candidate.config.field_points for item in comparisons], [500, 1000, 2000])
+        self.assertEqual([item.step_index for item in comparisons], [0, 1, 2])
 
     def test_working_point_search_writes_exact_protocol(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -972,6 +1286,23 @@ class SweepComparisonTests(unittest.TestCase):
             for requirement in (4, 6, 14, 25, 26)
         ))
 
+    def test_acceptance_requires_every_grid_interval_to_converge(self):
+        run_dir = Path(
+            Path('/tmp/test1116-v2-final-path.txt')
+            .read_text(encoding='utf-8')
+            .strip()
+        )
+        args = self.args(
+            output=run_dir,
+            test_evidence=Path('unit-tests-final.log').resolve(),
+            planning_dir=Path('/tmp/test1116-v2-planning.8Lro30'),
+        )
+        rows, _ = SWEEP._acceptance_rows(args)
+        results = {row[0]: row[3] for row in rows}
+        self.assertTrue(results['17'].startswith('FAIL'))
+        self.assertTrue(results['19'].startswith('FAIL'))
+        self.assertTrue(results['27'].startswith('FAIL'))
+
     def test_acceptance_compares_planning_point_with_run(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
@@ -993,6 +1324,34 @@ class SweepComparisonTests(unittest.TestCase):
             rows, _ = SWEEP._acceptance_rows(args)
             results = {row[0]: row[3] for row in rows}
         self.assertTrue(results["11"].startswith("FAIL"))
+
+    def test_acceptance_reads_empty_failures_table_as_present(self):
+        run_dir = Path('/tmp/test1116-v2-final-run.PNkwvp')
+        args = self.args(
+            output=run_dir,
+            test_evidence=Path('unit-tests-final.log').resolve(),
+            planning_dir=Path('/tmp/test1116-v2-planning.8Lro30'),
+        )
+        # The base in this historical fixture is 2000, not the current 64000.
+        args.base_field_points = 2000
+        rows, _ = SWEEP._acceptance_rows(args)
+        results = {row[0]: row[3] for row in rows}
+        self.assertTrue(results['23'].startswith('PASS'))
+
+    def test_acceptance_uses_configured_base_field_grid(self):
+        run_dir = Path(
+            '/home/coastal/Documents/tree/Test1116/koi-structure/reports/'
+            'LP11_в_двухмодовом_режиме/Artifacts/run-1064-convergence-v3-20261206'
+        )
+        args = self.args(
+            output=run_dir,
+            test_evidence=run_dir / 'unit-tests.log',
+            planning_dir=run_dir / 'planning' / 'working-point',
+        )
+        rows, _ = SWEEP._acceptance_rows(args)
+        results = {row[0]: row[3] for row in rows}
+        self.assertTrue(results['7'].startswith('PASS'))
+        self.assertTrue(results['23'].startswith('PASS'))
 
     def test_cli_sweep_forwards_extended_parameter_contract(self):
         from fiber_modes import cli

@@ -185,10 +185,13 @@ check requires the 300 and 500 um pair; other sets need the explicit
 `--allow-non-300-base-radius` switch and are exploratory. A non-empty output
 directory is rejected so an earlier run cannot be overwritten.
 
-`field_points` is refined over the profile-resolved field interval and the
-requested computational radius remains one sentinel node at the end. The saved
-field therefore has `field_points` or `field_points + 1` nodes; the sentinel is
-not allowed to replace the profile portion of a coarse field.
+`field_points` is allocated between the core-resolved region and the retained
+evanescent tail. The first 70% of internal nodes are uniform from 0.1% of the
+RIP endpoint to 60% of that endpoint, and the remaining 30% use logarithmic
+spacing up to five RIP endpoints or the computational radius, whichever is
+smaller. The requested
+computational radius remains one sentinel node. The saved field therefore has
+`field_points` or `field_points + 1` nodes.
 
 The 12 base profiles can be generated without a solver run:
 
