@@ -34,6 +34,7 @@ from fiber_modes import (
     plot_mode,
     plot_radial_profile,
     solve_lp_modes,
+    transition_profile,
     report_radius_grid,
     tail_audit,
     read_profile_metadata,
@@ -95,6 +96,111 @@ class ProfileTests(unittest.TestCase):
         self.assertAlmostEqual(profile.index[transition][0], 1.450)
         self.assertAlmostEqual(profile.index[transition][-1], 1.444)
         self.assertAlmostEqual(profile.index[-1], 1.444)
+
+    def test_transition_geometries_have_exact_widths_and_boundaries(self):
+        expected = {
+            "sym": (3.69e-6, 4.51e-6),
+            "fixed_outer": (3.28e-6, 4.1e-6),
+            "fixed_inner": (4.1e-6, 4.92e-6),
+        }
+        for geometry, (inner, outer) in expected.items():
+            with self.subTest(geometry=geometry):
+                profile = transition_profile(
+                    0.20,
+                    geometry=geometry,
+                    core_radius=4.1e-6,
+                    core_index=1.450,
+                    cladding_index=1.444,
+                    transition_nodes=4,
+                    profile_end_radius=10e-6,
+                )
+                transition = (profile.radius >= inner) & (profile.radius <= outer)
+                self.assertEqual(np.count_nonzero(transition), 4)
+                self.assertAlmostEqual(profile.radius[transition][0], inner)
+                self.assertAlmostEqual(profile.radius[transition][-1], outer)
+                self.assertLessEqual(
+                    abs((outer - inner) / 4.1e-6 - 0.20), 1e-15
+                )
+                self.assertAlmostEqual(profile.index[transition][0], 1.450)
+                self.assertAlmostEqual(profile.index[transition][-1], 1.444)
+                self.assertAlmostEqual(profile.index[0], 1.450)
+                self.assertAlmostEqual(profile.index[-1], 1.444)
+
+    def test_transition_geometry_orders_constant_core_area(self):
+        profiles = {
+            geometry: transition_profile(
+                0.20,
+                geometry=geometry,
+                core_radius=4.1e-6,
+                core_index=1.450,
+                cladding_index=1.444,
+                transition_nodes=4,
+                profile_end_radius=10e-6,
+            )
+            for geometry in ("fixed_outer", "sym", "fixed_inner")
+        }
+        inner_edges = {
+            geometry: next(
+                radius
+                for radius, index in zip(profile.radius, profile.index)
+                if index < 1.450
+            )
+            for geometry, profile in profiles.items()
+        }
+        areas = {
+            geometry: math.pi * radius**2
+            for geometry, radius in inner_edges.items()
+        }
+        self.assertLess(areas["fixed_outer"], areas["sym"])
+        self.assertLess(areas["sym"], areas["fixed_inner"])
+
+    def test_transition_profile_sym_matches_graded_profile(self):
+        options = dict(
+            core_radius=4.1e-6,
+            core_index=1.450,
+            cladding_index=1.444,
+            transition_nodes=4,
+            profile_end_radius=10e-6,
+        )
+        graded = graded_profile(0.20, **options)
+        transitioned = transition_profile(0.20, geometry="sym", **options)
+        np.testing.assert_array_equal(transitioned.radius, graded.radius)
+        np.testing.assert_array_equal(transitioned.index, graded.index)
+
+    def test_transition_profile_zero_width_and_invalid_inputs(self):
+        for geometry in ("sym", "fixed_outer", "fixed_inner"):
+            with self.subTest(geometry=geometry):
+                profile = transition_profile(
+                    0.0,
+                    geometry=geometry,
+                    core_radius=4.1e-6,
+                    core_index=1.450,
+                    cladding_index=1.444,
+                    transition_nodes=4,
+                    profile_end_radius=10e-6,
+                )
+                self.assertEqual(profile.interpolation, "piecewise_constant")
+                self.assertAlmostEqual(profile.radius[1], 4.1e-6)
+        for width in (-0.01, math.nan, math.inf):
+            with self.subTest(width=width):
+                with self.assertRaises(ValueError):
+                    transition_profile(
+                        width,
+                        geometry="sym",
+                        core_radius=4.1e-6,
+                        core_index=1.450,
+                        cladding_index=1.444,
+                        profile_end_radius=10e-6,
+                    )
+        with self.assertRaises(ValueError):
+            transition_profile(
+                0.20,
+                geometry="invalid",
+                core_radius=4.1e-6,
+                core_index=1.450,
+                cladding_index=1.444,
+                profile_end_radius=10e-6,
+            )
 
     def test_zero_width_is_an_explicit_step(self):
         profile = graded_profile(
@@ -495,6 +601,33 @@ class AnalyticSolverTests(unittest.TestCase):
         )
         self.assertTrue(result.warnings)
         self.assertLess(len(result.modes), 4)
+
+    def test_cutoff_boundary_root_is_not_a_third_guided_mode(self):
+        profile = transition_profile(
+            0.40,
+            geometry="fixed_inner",
+            core_radius=4.1e-6,
+            core_index=1.450,
+            cladding_index=1.444,
+            transition_nodes=4,
+            profile_end_radius=10e-6,
+        )
+        result = analyze(
+            profile,
+            FiberParameters((1064e-9,), 300e-6),
+            options=SolverOptions(
+                samples_per_feature=64,
+                min_samples=512,
+                max_samples=16384,
+                scan_points=240,
+                field_points=2000,
+            ),
+        )
+        self.assertEqual({mode.label for mode in result.modes}, {"LP01", "LP11"})
+        self.assertTrue(result.search_complete)
+        self.assertTrue(result.admissible_two_mode)
+        self.assertEqual(result.failure_codes, [])
+        self.assertEqual(result.warnings, [])
 
     def test_confinement_filter_does_not_create_false_completeness(self):
         profile = step_profile(4.0)

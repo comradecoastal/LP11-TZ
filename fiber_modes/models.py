@@ -97,6 +97,7 @@ class FiberParameters:
     max_angular_order: int | None = None
     min_confined_fraction: float = 0.0
     boundary_decay_fraction: float = 1e-4
+    cutoff_index_margin: float = 1e-9
 
     def __post_init__(self) -> None:
         wavelengths = np.asarray(self.wavelengths, dtype=float)
@@ -118,6 +119,8 @@ class FiberParameters:
             raise ValueError("min_confined_fraction must lie in [0, 1]")
         if not 0 < self.boundary_decay_fraction < 1:
             raise ValueError("boundary_decay_fraction must lie in (0, 1)")
+        if not 0 < self.cutoff_index_margin < 1:
+            raise ValueError("cutoff_index_margin must lie in (0, 1)")
         wavelengths = np.unique(wavelengths)
         wavelengths.setflags(write=False)
         object.__setattr__(self, "wavelengths", tuple(float(x) for x in wavelengths))

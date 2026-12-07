@@ -542,6 +542,7 @@ def _solve_impl(
     consecutive_empty_orders = 0
     response_warnings: list[str] = []
     omitted_for_padding = 0
+    omitted_at_cutoff = 0
     omitted_for_confinement = 0
     any_physically_guided = False
 
@@ -582,6 +583,12 @@ def _solve_impl(
         physically_guided_in_family = False
         for root in roots:
             if not n_clad < root < n_max:
+                continue
+            if root - n_clad <= parameters.cutoff_index_margin:
+                # Root scans can return a numerical root on the lower cutoff
+                # boundary. Such a candidate has no physical guidance margin:
+                # its decay length is many orders above the computational
+                # radius and cannot be accepted as a higher guided mode.
                 continue
             decay = _decay(root, context)
             if decay <= 0:
