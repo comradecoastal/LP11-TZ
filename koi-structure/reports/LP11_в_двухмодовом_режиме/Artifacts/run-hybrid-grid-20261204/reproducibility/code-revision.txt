@@ -1,0 +1,6 @@
+path
+/home/coastal/Documents/tree/Test1116/koi-structure/code-fix-1064-convergence-v2/work
+python
+/home/coastal/Projects/Test1116/.venv/bin/python
+commit
+41f0233d033e2272a4c77d5b437351f510e7c5bb

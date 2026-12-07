@@ -1,0 +1,29 @@
+{
+  "files": {
+    "fiber_modes/__init__.py": {
+      "exists": true,
+      "sha256": "ae3711491c588bdba33dcd44e5d71a49e636f8a61ecbd88939cc8625a0f80822"
+    },
+    "fiber_modes/models.py": {
+      "exists": true,
+      "sha256": "6f10d4c8220fbe52cb05846841419023e3ba5a6eac0b1492134ffac8dcd32baf"
+    },
+    "fiber_modes/profiles.py": {
+      "exists": true,
+      "sha256": "2d83522a83f9f8bd2506aab62c5ffe86fec2474d78456139e704d214529b0509"
+    },
+    "fiber_modes/solver.py": {
+      "exists": true,
+      "sha256": "7b782675b9965d19a2c5fdb730d61b893d01b0916129fd0d3132e67d4fe470be"
+    },
+    "scripts/analyze_transition_geometry.py": {
+      "exists": false,
+      "sha256": null
+    },
+    "tests/test_fiber_modes.py": {
+      "exists": true,
+      "sha256": "bce840527c684fa339abd418377b98f3d4473e7454fee9a1a0272c885f5fd719"
+    }
+  },
+  "schema": 1
+}

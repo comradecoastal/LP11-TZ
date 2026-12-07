@@ -1,0 +1,6 @@
+package,version,source
+python,3.15.2,/home/coastal/Projects/Test1116/.venv/bin/python
+numpy,2.5.5,/home/coastal/Projects/Test1116/.venv/lib64/python3.15/site-packages
+scipy,1.18.1,/home/coastal/Projects/Test1116/.venv/lib64/python3.15/site-packages
+matplotlib,3.11.2,/home/coastal/Projects/Test1116/.venv/lib64/python3.15/site-packages
+numba,0.68.1,/home/coastal/Projects/Test1116/.venv/lib64/python3.15/site-packages

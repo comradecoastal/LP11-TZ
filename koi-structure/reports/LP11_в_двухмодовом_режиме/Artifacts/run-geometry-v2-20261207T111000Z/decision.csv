@@ -1,0 +1,14 @@
+quantity,value
+profile_count,True
+all_exact_two_mode,True
+all_grid_checks,True
+rip_range_check,True
+all_radius_checks,True
+baseline_rho,True
+sym,0.020271366510701605
+fixed_outer,0.5175982005728197
+fixed_inner,0.039716370060948414
+contrast_sym_minus_fixed_outer,-0.4973268340621181
+contrast_fixed_inner_minus_sym,0.01944500355024681
+spread,0.4973268340621181
+outcome,открытый/смешанный результат

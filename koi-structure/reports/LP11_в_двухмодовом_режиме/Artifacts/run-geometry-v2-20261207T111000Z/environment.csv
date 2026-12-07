@@ -1,0 +1,5 @@
+package,version,source
+python,3.15.2,/tmp/test1116-geometry-v1-9B3Svx/.venv/bin/python
+numpy,2.5.5,/tmp/test1116-geometry-v1-9B3Svx/.venv/lib64/python3.15/site-packages
+scipy,1.18.1,/tmp/test1116-geometry-v1-9B3Svx/.venv/lib64/python3.15/site-packages
+matplotlib,3.11.2,/tmp/test1116-geometry-v1-9B3Svx/.venv/lib64/python3.15/site-packages

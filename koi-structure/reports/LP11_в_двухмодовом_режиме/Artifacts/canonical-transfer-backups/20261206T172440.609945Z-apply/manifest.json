@@ -1,0 +1,43 @@
+{
+  "base_commit": "41f0233d033e2272a4c77d5b437351f510e7c5bb",
+  "files": [
+    "README.md",
+    "fiber_modes/__init__.py",
+    "fiber_modes/analysis.py",
+    "fiber_modes/solver.py",
+    "scripts/analyze_lp11_sweep.py",
+    "tests/test_fiber_modes.py"
+  ],
+  "installed_sha256": {
+    "README.md": "98cb2fe039d23a700a71037f784b9186667c4b2601b3c1ef1594f21dc6065a3c",
+    "fiber_modes/__init__.py": "ae3711491c588bdba33dcd44e5d71a49e636f8a61ecbd88939cc8625a0f80822",
+    "fiber_modes/analysis.py": "9e9d5d3104702b03003a1834dd577a7c1259d0c35b099c0ed5757dbbbc665217",
+    "fiber_modes/solver.py": "7b782675b9965d19a2c5fdb730d61b893d01b0916129fd0d3132e67d4fe470be",
+    "scripts/analyze_lp11_sweep.py": "72a846e50e2d50883927115c437a5b78d0baec4b3c26893fdeb6456862d4c3a4",
+    "tests/test_fiber_modes.py": "bce840527c684fa339abd418377b98f3d4473e7454fee9a1a0272c885f5fd719"
+  },
+  "operation": "apply",
+  "schema": 1,
+  "source": "/home/coastal/Documents/tree/Test1116/koi-structure/code-fix-1064-convergence-v2/work",
+  "source_sha256": {
+    "README.md": "98cb2fe039d23a700a71037f784b9186667c4b2601b3c1ef1594f21dc6065a3c",
+    "fiber_modes/__init__.py": "ae3711491c588bdba33dcd44e5d71a49e636f8a61ecbd88939cc8625a0f80822",
+    "fiber_modes/analysis.py": "9e9d5d3104702b03003a1834dd577a7c1259d0c35b099c0ed5757dbbbc665217",
+    "fiber_modes/solver.py": "7b782675b9965d19a2c5fdb730d61b893d01b0916129fd0d3132e67d4fe470be",
+    "scripts/analyze_lp11_sweep.py": "72a846e50e2d50883927115c437a5b78d0baec4b3c26893fdeb6456862d4c3a4",
+    "tests/test_fiber_modes.py": "bce840527c684fa339abd418377b98f3d4473e7454fee9a1a0272c885f5fd719"
+  },
+  "source_tests": "/home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/canonical-transfer-backups/20261206T172440.609945Z-apply/source-tests.log",
+  "status": "installed",
+  "target": "/home/coastal/Projects/Test1116",
+  "target_baseline_sha256": {
+    "README.md": "11ea8e3b1ed6e8dd1f87e81c1caa2676fcd991d8fbfe3e5641c0a9d295ce03ed",
+    "fiber_modes/__init__.py": "41bb736c58ea7764847227f85a521f0f68e265d095f47986421c03083b8f640d",
+    "fiber_modes/analysis.py": "5b4e66d1dd1242d3f195ca39b390f425fb544a60c9e548f27cfdd3117aa50afb",
+    "fiber_modes/solver.py": "78e5fc125104631f9e8bf1d9a169939915aecd40299e363477b421ab7086741d",
+    "scripts/analyze_lp11_sweep.py": "10163bfee999b855bba131a069d883f8e314c6453439579722c96021e259400e",
+    "tests/test_fiber_modes.py": "54a94e4176bbbb45723a0f3eab7f7f1c56713c143b47b8f6d9a93a583f490702"
+  },
+  "target_tests": "/home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/canonical-transfer-backups/20261206T172440.609945Z-apply/target-tests.log",
+  "updated_at": "2026-12-06T17:28:40+00:00"
+}

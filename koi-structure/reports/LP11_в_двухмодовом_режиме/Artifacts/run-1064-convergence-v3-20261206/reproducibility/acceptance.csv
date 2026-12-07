@@ -1,0 +1,29 @@
+requirement_id,test_or_artifact,command,result
+1,reproducibility/code-revision.txt,python -m unittest discover -s tests -v,FAIL: reproducibility/code-revision.txt
+2,reproducibility/sha256-after-main.csv,python -m unittest discover -s tests -v,PASS: reproducibility/sha256-after-main.csv
+3,reproducibility/config_used.csv,python -m unittest discover -s tests -v,PASS: reproducibility/config_used.csv
+4,python -m unittest discover -s tests -v; /home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-1064-convergence-v3-20261206/unit-tests.log,python -m unittest discover -s tests -v,PASS: python -m unittest discover -s tests -v; /home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-1064-convergence-v3-20261206/unit-tests.log
+5,metrics.csv: eight smooth two-mode profiles,python -m unittest discover -s tests -v,PASS: metrics.csv: eight smooth two-mode profiles
+6,python -m unittest discover -s tests -v; /home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-1064-convergence-v3-20261206/unit-tests.log,python -m unittest discover -s tests -v,PASS: python -m unittest discover -s tests -v; /home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-1064-convergence-v3-20261206/unit-tests.log
+7,metrics.csv: saved exact-two-mode predicate,python -m unittest discover -s tests -v,PASS: metrics.csv: saved exact-two-mode predicate
+8,python -m unittest discover -s tests -v; failures.csv,python -m unittest discover -s tests -v,PASS: python -m unittest discover -s tests -v; failures.csv
+9,python -m unittest discover -s tests -v; metrics.csv,python -m unittest discover -s tests -v,PASS: python -m unittest discover -s tests -v; metrics.csv
+10,planning/working-point/search.csv: nine candidates,python -m unittest discover -s tests -v,PASS: planning/working-point/search.csv: nine candidates
+11,"planning/working-point/selection.csv: 1064 nm, 1.444",python -m unittest discover -s tests -v,"PASS: planning/working-point/selection.csv: 1064 nm, 1.444"
+12,profiles.csv: 12 recorded profiles,python -m unittest discover -s tests -v,PASS: profiles.csv: 12 recorded profiles
+13,profiles.csv: 12 unique SHA-256 values,python -m unittest discover -s tests -v,PASS: profiles.csv: 12 unique SHA-256 values
+14,python -m unittest discover -s tests -v; analytic metric test,python -m unittest discover -s tests -v,PASS: python -m unittest discover -s tests -v; analytic metric test
+15,tail_audit.csv: 24 convergent boundary series,python -m unittest discover -s tests -v,PASS: tail_audit.csv: 24 convergent boundary series
+16,comparisons.csv: 12 radius pairs,python -m unittest discover -s tests -v,PASS: comparisons.csv: 12 radius pairs
+17,comparisons.csv: three separate grid series,python -m unittest discover -s tests -v,PASS: comparisons.csv: three separate grid series
+18,comparisons.csv: distinct actual integration lengths,python -m unittest discover -s tests -v,PASS: comparisons.csv: distinct actual integration lengths
+19,comparisons.csv: five small-width transitions,python -m unittest discover -s tests -v,PASS: comparisons.csv: five small-width transitions
+20,"metrics.csv, profiles.csv, unit-tests.log, and planning evidence",python -m unittest discover -s tests -v,"FAIL: metrics.csv, profiles.csv, unit-tests.log, and planning evidence"
+21,metrics.csv schema and modes.csv config_id linkage,python -m unittest discover -s tests -v,PASS: metrics.csv schema and modes.csv config_id linkage
+22,contract row counts and complete four-step tail audit,python -m unittest discover -s tests -v,PASS: contract row counts and complete four-step tail audit
+23,failures.csv present with valid main results,python -m unittest discover -s tests -v,PASS: failures.csv present with valid main results
+24,three nonempty figures,python -m unittest discover -s tests -v,PASS: three nonempty figures
+25,python -m unittest discover -s tests -v; nonempty-output refusal test,python -m unittest discover -s tests -v,PASS: python -m unittest discover -s tests -v; nonempty-output refusal test
+26,python -m unittest discover -s tests -v; /home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-1064-convergence-v3-20261206/unit-tests.log,python -m unittest discover -s tests -v,PASS: python -m unittest discover -s tests -v; /home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-1064-convergence-v3-20261206/unit-tests.log
+27,full series: 12 radius pairs at 1% and 93 grid pairs at 0.1%,python -m unittest discover -s tests -v,PASS: full series: 12 radius pairs at 1% and 93 grid pairs at 0.1%
+28,acceptance matrix itself,python -m unittest discover -s tests -v,FAIL: acceptance matrix itself

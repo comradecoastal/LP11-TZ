@@ -1,0 +1,8 @@
+parameter,value
+wavelength_nm,1064.0
+core_index,1.45
+cladding_index,1.444
+core_radius_um,4.1
+profile_end_um,10.0
+base_rip_nodes,4
+interpolation_by_width,0:piecewise_constant; >0:linear

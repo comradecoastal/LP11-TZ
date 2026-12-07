@@ -1,0 +1,53 @@
+{
+  "base_commit": "1c3fde05329aea04c431c3a95e009edf9a469f33",
+  "changed_files": [
+    "fiber_modes/__init__.py",
+    "fiber_modes/models.py",
+    "fiber_modes/profiles.py",
+    "fiber_modes/solver.py",
+    "scripts/analyze_transition_geometry.py",
+    "tests/test_fiber_modes.py"
+  ],
+  "files": [
+    "fiber_modes/__init__.py",
+    "fiber_modes/profiles.py",
+    "fiber_modes/models.py",
+    "fiber_modes/solver.py",
+    "tests/test_fiber_modes.py",
+    "scripts/analyze_transition_geometry.py"
+  ],
+  "merged_sha256": {
+    "fiber_modes/__init__.py": "de578a61ff883ce13b65c732a5d8b29f1d16b7cb6adee8494363df7d08673a39",
+    "fiber_modes/models.py": "e9b0d4f391dc1e7cb0d9871bd6af1695bc3239cad0d794597f8fb1c57e23d5b3",
+    "fiber_modes/profiles.py": "de85ca4c77b86c41124bdf68064f352a4941c3f57143f63f106ac866af48abb0",
+    "fiber_modes/solver.py": "6a0c63dd1050975f6f4b858dc9c54ac1b4805ad1cb72736ea3762fa78a15e89f",
+    "scripts/analyze_transition_geometry.py": "dbe3ae2dc6da05a4610a82e79bd978a2cd724b900220ecceec29cac8fd587cb8",
+    "tests/test_fiber_modes.py": "2037869af1cec24fda8a38755cb2e3b06f8622b5aee1590f18ed1f77572ac27f"
+  },
+  "operation": "apply",
+  "schema": 2,
+  "source": "/home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-geometry-v2-20261207T111000Z/source",
+  "source_sha256": {
+    "fiber_modes/__init__.py": "de578a61ff883ce13b65c732a5d8b29f1d16b7cb6adee8494363df7d08673a39",
+    "fiber_modes/models.py": "e9b0d4f391dc1e7cb0d9871bd6af1695bc3239cad0d794597f8fb1c57e23d5b3",
+    "fiber_modes/profiles.py": "de85ca4c77b86c41124bdf68064f352a4941c3f57143f63f106ac866af48abb0",
+    "fiber_modes/solver.py": "6a0c63dd1050975f6f4b858dc9c54ac1b4805ad1cb72736ea3762fa78a15e89f",
+    "scripts/analyze_transition_geometry.py": "dbe3ae2dc6da05a4610a82e79bd978a2cd724b900220ecceec29cac8fd587cb8",
+    "tests/test_fiber_modes.py": "2037869af1cec24fda8a38755cb2e3b06f8622b5aee1590f18ed1f77572ac27f"
+  },
+  "source_tests": "/home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-geometry-v2-20261207T111000Z/canonical-transfer-backups/20261207T131018.771232Z-apply/source-stage-tests.log",
+  "status": "installed",
+  "target": "/home/coastal/Projects/Test1116",
+  "target_before_sha256": {
+    "fiber_modes/__init__.py": "ae3711491c588bdba33dcd44e5d71a49e636f8a61ecbd88939cc8625a0f80822",
+    "fiber_modes/models.py": "6f10d4c8220fbe52cb05846841419023e3ba5a6eac0b1492134ffac8dcd32baf",
+    "fiber_modes/profiles.py": "2d83522a83f9f8bd2506aab62c5ffe86fec2474d78456139e704d214529b0509",
+    "fiber_modes/solver.py": "7b782675b9965d19a2c5fdb730d61b893d01b0916129fd0d3132e67d4fe470be",
+    "scripts/analyze_transition_geometry.py": null,
+    "tests/test_fiber_modes.py": "bce840527c684fa339abd418377b98f3d4473e7454fee9a1a0272c885f5fd719"
+  },
+  "target_head": "85542b7d13e07951516892b409826e791489da32",
+  "target_stage_tests": "/home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-geometry-v2-20261207T111000Z/canonical-transfer-backups/20261207T131018.771232Z-apply/target-stage-tests.log",
+  "target_tests": "/home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-geometry-v2-20261207T111000Z/canonical-transfer-backups/20261207T131018.771232Z-apply/target-tests.log",
+  "updated_at": "2026-12-07T13:16:02+00:00"
+}

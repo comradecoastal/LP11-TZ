@@ -1,0 +1,10 @@
+wavelength_nm,cladding_index,modes,search_complete,warnings,exactly_two_mode,failure_codes,state
+1064.0,1.444,LP01 | LP11,True,,True,,found
+1000.0,1.444,LP01 | LP11,True,,True,,found
+1020.0,1.444,LP01 | LP11,True,,True,,found
+1040.0,1.444,LP01 | LP11,True,,True,,found
+1080.0,1.444,LP01 | LP11,True,,True,,found
+1100.0,1.444,LP01 | LP11,True,,True,,found
+1064.0,1.44,LP01 | LP02 | LP11 | LP21,True,,False,METRIC_UNAVAILABLE | MODE_SET_MISMATCH,not_found
+1064.0,1.442,LP01 | LP11,True,,True,,found
+1064.0,1.446,LP01 | LP11,True,,True,,found

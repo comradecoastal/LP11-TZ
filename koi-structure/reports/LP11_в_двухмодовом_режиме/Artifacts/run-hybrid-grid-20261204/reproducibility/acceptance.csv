@@ -1,0 +1,29 @@
+requirement_id,test_or_artifact,command,result
+1,reproducibility/code-revision.txt,python -m unittest discover -s tests -v,PASS: reproducibility/code-revision.txt
+2,reproducibility/sha256-after-main.csv,python -m unittest discover -s tests -v,PASS: reproducibility/sha256-after-main.csv
+3,reproducibility/config_used.csv,python -m unittest discover -s tests -v,PASS: reproducibility/config_used.csv
+4,python -m unittest discover -s tests -v; unit-tests-hybrid.log,unit-tests-hybrid.log,PASS: python -m unittest discover -s tests -v; unit-tests-hybrid.log
+5,metrics.csv: eight smooth two-mode profiles,python -m unittest discover -s tests -v,PASS: metrics.csv: eight smooth two-mode profiles
+6,python -m unittest discover -s tests -v; unit-tests-hybrid.log,unit-tests-hybrid.log,PASS: python -m unittest discover -s tests -v; unit-tests-hybrid.log
+7,metrics.csv: saved exact-two-mode predicate,python -m unittest discover -s tests -v,PASS: metrics.csv: saved exact-two-mode predicate
+8,python -m unittest discover -s tests -v; failures.csv,unit-tests-hybrid.log,PASS: python -m unittest discover -s tests -v; failures.csv
+9,python -m unittest discover -s tests -v; metrics.csv,unit-tests-hybrid.log,PASS: python -m unittest discover -s tests -v; metrics.csv
+10,planning/working-point/search.csv: nine candidates,python -m unittest discover -s tests -v,PASS: planning/working-point/search.csv: nine candidates
+11,"planning/working-point/selection.csv: 1064 nm, 1.444",python -m unittest discover -s tests -v,"PASS: planning/working-point/selection.csv: 1064 nm, 1.444"
+12,profiles.csv: 12 recorded profiles,python -m unittest discover -s tests -v,PASS: profiles.csv: 12 recorded profiles
+13,profiles.csv: 12 unique SHA-256 values,python -m unittest discover -s tests -v,PASS: profiles.csv: 12 unique SHA-256 values
+14,python -m unittest discover -s tests -v; analytic metric test,unit-tests-hybrid.log,PASS: python -m unittest discover -s tests -v; analytic metric test
+15,tail_audit.csv: 24 convergent boundary series,python -m unittest discover -s tests -v,PASS: tail_audit.csv: 24 convergent boundary series
+16,comparisons.csv: 12 radius pairs,python -m unittest discover -s tests -v,PASS: comparisons.csv: 12 radius pairs
+17,comparisons.csv: three separate grid series,python -m unittest discover -s tests -v,PASS: comparisons.csv: three separate grid series
+18,comparisons.csv: distinct actual integration lengths,python -m unittest discover -s tests -v,PASS: comparisons.csv: distinct actual integration lengths
+19,comparisons.csv: five small-width transitions,python -m unittest discover -s tests -v,PASS: comparisons.csv: five small-width transitions
+20,metrics.csv and profiles.csv,python -m unittest discover -s tests -v,PASS: metrics.csv and profiles.csv
+21,metrics.csv has required schema,python -m unittest discover -s tests -v,PASS: metrics.csv has required schema
+22,contract row counts,python -m unittest discover -s tests -v,PASS: contract row counts
+23,failures.csv present with valid main results,python -m unittest discover -s tests -v,PASS: failures.csv present with valid main results
+24,three nonempty figures,python -m unittest discover -s tests -v,PASS: three nonempty figures
+25,python -m unittest discover -s tests -v; nonempty-output refusal test,unit-tests-hybrid.log,PASS: python -m unittest discover -s tests -v; nonempty-output refusal test
+26,python -m unittest discover -s tests -v; unit-tests-hybrid.log,unit-tests-hybrid.log,PASS: python -m unittest discover -s tests -v; unit-tests-hybrid.log
+27,full series and checks,"analyze_lp11_sweep.py --wavelength-nm 1064 --core-index 1.450 --cladding-index 1.444 --core-radius-um 4.1 --profile-end-um 10 --max-radius-um 300,500 --field-points 2000,1000,4000,8000,16000,32000,64000 --samples-per-feature 64,128 --min-samples 512 --max-samples 16384,32768 --rip-nodes 4,9,17,33,65 --scan-points 240 --planning-dir /tmp/fiber-modes-v2-working-point-fresh.b9D93a --test-evidence unit-tests-hybrid.log --output /home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-hybrid-grid-20261204",PASS: full series and checks
+28,acceptance matrix itself,"analyze_lp11_sweep.py --wavelength-nm 1064 --core-index 1.450 --cladding-index 1.444 --core-radius-um 4.1 --profile-end-um 10 --max-radius-um 300,500 --field-points 2000,1000,4000,8000,16000,32000,64000 --samples-per-feature 64,128 --min-samples 512 --max-samples 16384,32768 --rip-nodes 4,9,17,33,65 --scan-points 240 --planning-dir /tmp/fiber-modes-v2-working-point-fresh.b9D93a --test-evidence unit-tests-hybrid.log --output /home/coastal/Documents/tree/Test1116/koi-structure/reports/LP11_в_двухмодовом_режиме/Artifacts/run-hybrid-grid-20261204",PASS: acceptance matrix itself

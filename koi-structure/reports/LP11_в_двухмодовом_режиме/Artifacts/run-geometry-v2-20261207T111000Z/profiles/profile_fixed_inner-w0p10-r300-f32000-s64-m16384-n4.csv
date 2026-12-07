@@ -1,0 +1,15 @@
+# metadata
+# cladding_index,1.444
+# core_index,1.45
+# core_radius_um,4.1
+# geometry,fixed_inner
+# interpolation,linear
+# transition_nodes,4
+# width_over_core,0.1
+r,n
+0.0,1.45
+4.1,1.45
+4.236666666666666,1.448
+4.373333333333334,1.446
+4.51,1.444
+10.0,1.444
